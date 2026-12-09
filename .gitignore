@@ -1,6 +1,7 @@
 .env
 __pycache__/
 *.py[cod]
+*.pyc
 *.pyo
 .pytest_cache/
 .ruff_cache/
@@ -9,8 +10,16 @@ __pycache__/
 htmlcov/
 .venv/
 venv/
+node_modules/
 dist/
 build/
 *.egg-info/
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.zip
+*.mp4
+screenshots/
 .DS_Store
 Thumbs.db
