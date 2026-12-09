@@ -1,0 +1,63 @@
+{
+  "request_id": "fixture-req-0001",
+  "mode": "security",
+  "engine": "hybrid",
+  "ai_notice": null,
+  "summary": "Detected a critical SQL injection vulnerability and a hard-coded credential.",
+  "detected_language": "python",
+  "scores": {
+    "overall": 42,
+    "security": 34,
+    "maintainability": 68,
+    "performance": 92,
+    "testability": 58
+  },
+  "ship_verdict": {
+    "label": "blocked",
+    "reason": "Blocked from shipping: 1 critical issue(s) found (1 critical, 1 high, 1 medium, 0 low, 0 info)."
+  },
+  "issues": [
+    {
+      "id": "SCN-001",
+      "source": "scanner",
+      "severity": "critical",
+      "category": "security",
+      "line": 4,
+      "title": "Potential SQL injection via dynamic string construction",
+      "explanation": "An SQL statement is constructed using string interpolation, concatenation, or formatting.",
+      "suggested_fix": "Use parameterized queries or bound parameters (e.g., cursor.execute(sql, (param,))) instead of interpolating values."
+    },
+    {
+      "id": "SCN-002",
+      "source": "scanner",
+      "severity": "high",
+      "category": "security",
+      "line": 2,
+      "title": "Hard-coded credential or secret assignment",
+      "explanation": "A sensitive credential appears to be assigned a hard-coded literal value. Matched pattern in: `api_key = \"sk-l...[REDACTED]\"`.",
+      "suggested_fix": "Read secrets from environment variables (e.g., os.getenv) or a dedicated secret store instead of hard-coding them."
+    },
+    {
+      "id": "AI-001",
+      "source": "ai",
+      "severity": "medium",
+      "category": "maintainability",
+      "line": 6,
+      "title": "Database connection lacks context-manager cleanup",
+      "explanation": "Exceptions before close() leak open database connections.",
+      "suggested_fix": "Wrap the connection and cursor inside with-statements."
+    }
+  ],
+  "root_cause": null,
+  "unit_tests": "def test_get_user_uses_bound_params(mock_cursor):\n    get_user(mock_cursor, '42')\n    mock_cursor.execute.assert_called_once_with('SELECT * FROM users WHERE id = ?', ('42',))",
+  "untested_scenarios": [
+    "Non-numeric user_id input",
+    "Empty result set returns None"
+  ],
+  "improved_code": "import os\n\ndef get_user(cursor, user_id: str):\n    api_key = os.environ['SERVICE_API_KEY']\n    cursor.execute('SELECT id, name FROM users WHERE id = ?', (user_id,))\n    return cursor.fetchone()",
+  "pr": null,
+  "timings_ms": {
+    "scanner": 3,
+    "ai": 612
+  }
+}

@@ -1,0 +1,226 @@
+"""FastAPI application factory, routes, error handlers, and static asset serving."""
+
+from __future__ import annotations
+
+import logging
+import mimetypes
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.analyzer import HybridAnalyzer
+from app.config import (
+    APP_NAME,
+    APP_VERSION,
+    MAX_CODE_CHARS,
+    MAX_LOG_CHARS,
+    SUPPORTED_MODES,
+    Settings,
+    load_settings,
+)
+from app.logging_setup import configure_logging
+from app.middleware import (
+    BodySizeLimitMiddleware,
+    RequestContextMiddleware,
+    build_security_headers,
+)
+from app.ratelimit import SlidingWindowRateLimiter, extract_client_ip
+from app.schemas import (
+    AnalyzeRequest,
+    AnalyzeResponse,
+    ErrorResponse,
+    HealthResponse,
+    LimitsInfo,
+    MetaResponse,
+    ModeInfo,
+    ReadyResponse,
+)
+
+_logger = logging.getLogger("devcopilot.api")
+_STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+def _register_mime_types() -> None:
+    """Ensure ES modules load properly even on Windows registries mapping .js to text/plain."""
+    mimetypes.add_type("text/javascript", ".js")
+    mimetypes.add_type("text/javascript", ".mjs")
+    mimetypes.add_type("text/css", ".css")
+
+
+def _get_request_id(request: Request) -> str:
+    return str(getattr(request.state, "request_id", "unknown"))
+
+
+def _format_validation_error(exc: RequestValidationError) -> str:
+    """Produce a concise validation error message without echoing user input."""
+    messages: list[str] = []
+    for err in exc.errors():
+        loc_parts = [str(part) for part in err.get("loc", ()) if part != "body"]
+        field = ".".join(loc_parts) if loc_parts else "request"
+        raw_msg = str(err.get("msg", "Invalid value."))
+        cleaned = raw_msg.removeprefix("Value error, ").strip()
+        if field == "request":
+            messages.append(cleaned)
+        else:
+            messages.append(f"{field}: {cleaned}")
+    return "; ".join(messages) if messages else "Invalid request payload."
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    analyzer: HybridAnalyzer | None = None,
+    rate_limiter: SlidingWindowRateLimiter | None = None,
+    static_dir: Path | None = None,
+) -> FastAPI:
+    """Construct and configure the DevCopilot FastAPI application."""
+    _register_mime_types()
+    resolved_settings = settings or load_settings()
+    configure_logging(resolved_settings.log_level)
+
+    app_analyzer = analyzer or HybridAnalyzer(resolved_settings)
+    app_limiter = rate_limiter or SlidingWindowRateLimiter(
+        max_requests=resolved_settings.rate_limit_per_minute,
+        window_seconds=60.0,
+    )
+
+    docs_url = "/docs" if resolved_settings.enable_docs else None
+    redoc_url = "/redoc" if resolved_settings.enable_docs else None
+    openapi_url = "/openapi.json" if resolved_settings.enable_docs else None
+
+    application = FastAPI(
+        title=APP_NAME,
+        version=APP_VERSION,
+        docs_url=docs_url,
+        redoc_url=redoc_url,
+        openapi_url=openapi_url,
+    )
+
+    application.state.settings = resolved_settings
+    application.state.analyzer = app_analyzer
+    application.state.rate_limiter = app_limiter
+
+    # Middleware order (Starlette wraps last-added as outermost):
+    # RequestContextMiddleware (outermost) -> BodySizeLimitMiddleware -> GZipMiddleware -> router
+    application.add_middleware(GZipMiddleware, minimum_size=500)
+    application.add_middleware(
+        BodySizeLimitMiddleware,
+        max_body_bytes=resolved_settings.max_body_bytes,
+    )
+    application.add_middleware(RequestContextMiddleware)
+
+    @application.exception_handler(RequestValidationError)
+    async def validation_exception_handler(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        request_id = _get_request_id(request)
+        payload = ErrorResponse(
+            error=_format_validation_error(exc),
+            request_id=request_id,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            content=payload.model_dump(mode="json"),
+        )
+
+    @application.exception_handler(StarletteHTTPException)
+    async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        request_id = _get_request_id(request)
+        payload = ErrorResponse(
+            error=str(exc.detail),
+            request_id=request_id,
+        )
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=payload.model_dump(mode="json"),
+        )
+
+    @application.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        request_id = _get_request_id(request)
+        _logger.error(
+            "unhandled server error",
+            extra={"request_id": request_id, "status": 500},
+        )
+        payload = ErrorResponse(
+            error="An internal server error occurred.",
+            request_id=request_id,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content=payload.model_dump(mode="json"),
+            headers=build_security_headers(request_id, path=request.url.path),
+        )
+
+    @application.get("/health", response_model=HealthResponse, tags=["system"])
+    async def health() -> HealthResponse:
+        """Liveness probe endpoint."""
+        return HealthResponse(status="ok")
+
+    @application.get("/ready", response_model=ReadyResponse, tags=["system"])
+    async def ready() -> ReadyResponse:
+        """Readiness probe reporting AI availability and configured model."""
+        return ReadyResponse(
+            status="ready",
+            ai_available=app_analyzer.ai_available,
+            model=resolved_settings.gemini_model,
+        )
+
+    @application.get("/api/meta", response_model=MetaResponse, tags=["meta"])
+    async def meta() -> MetaResponse:
+        """Return API version, supported modes, input limits, and AI status."""
+        return MetaResponse(
+            version=APP_VERSION,
+            modes=[ModeInfo(**item) for item in SUPPORTED_MODES],
+            limits=LimitsInfo(
+                max_code_chars=MAX_CODE_CHARS,
+                max_log_chars=MAX_LOG_CHARS,
+                max_body_bytes=resolved_settings.max_body_bytes,
+                rate_per_minute=resolved_settings.rate_limit_per_minute,
+            ),
+            ai_available=app_analyzer.ai_available,
+        )
+
+    @application.post("/api/analyze", response_model=AnalyzeResponse, tags=["analyze"])
+    async def analyze(request: Request, body: AnalyzeRequest) -> Any:
+        """Run deterministic static scanning and optional Gemini AI lifecycle analysis."""
+        request_id = _get_request_id(request)
+        client_host = request.client.host if request.client else None
+        client_ip = extract_client_ip(
+            request.headers,
+            client_host,
+            trusted_proxy_hops=resolved_settings.trusted_proxy_hops,
+        )
+        decision = app_limiter.check_and_record(client_ip)
+        if not decision.allowed:
+            err = ErrorResponse(
+                error="Rate limit exceeded. Please wait before submitting another request.",
+                request_id=request_id,
+            )
+            return JSONResponse(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                content=err.model_dump(mode="json"),
+                headers={"Retry-After": str(decision.retry_after)},
+            )
+
+        return await app_analyzer.analyze(body, request_id=request_id)
+
+    resolved_static = static_dir or _STATIC_DIR
+    if resolved_static.is_dir():
+        # Mounted LAST so API routes and probes always take precedence.
+        application.mount(
+            "/",
+            StaticFiles(directory=str(resolved_static), html=True),
+            name="static",
+        )
+
+    return application
+
+
+app = create_app()

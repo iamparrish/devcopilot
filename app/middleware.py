@@ -40,6 +40,16 @@ _SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
     (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
 )
 
+
+def build_security_headers(request_id: str, path: str = "/api") -> dict[str, str]:
+    """Return security headers as a plain string dict for exception responses."""
+    headers = {k.decode("ascii"): v.decode("ascii") for k, v in _SECURITY_HEADERS}
+    headers["x-request-id"] = request_id
+    if path.startswith("/api"):
+        headers["cache-control"] = "no-store"
+    return headers
+
+
 _access_logger = logging.getLogger("devcopilot.access")
 
 

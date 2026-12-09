@@ -1,0 +1,150 @@
+"""Static security, CSP, and accessibility audit for vanilla frontend assets."""
+
+from __future__ import annotations
+
+import re
+from html.parser import HTMLParser
+from pathlib import Path
+
+import pytest
+
+_STATIC_DIR = Path(__file__).resolve().parent.parent / "app" / "static"
+
+_UNSAFE_DOM_RE = re.compile(
+    r"\b(?:innerHTML|outerHTML|insertAdjacentHTML|eval)\b|document\.write\s*\(|setAttribute\s*\(\s*['\"]style['\"]"
+)
+_INLINE_STYLE_ATTR_RE = re.compile(r"\sstyle\s*=", re.IGNORECASE)
+_FORM_CONTROL_TAGS = {"input", "select", "textarea"}
+
+
+class _FrontendHTMLAuditor(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.html_lang: str | None = None
+        self.h1_count = 0
+        self.skip_link_found = False
+        self.landmarks: set[str] = set()
+        self.inline_scripts = 0
+        self.inline_styles = 0
+        self.style_attrs = 0
+        self.label_fors: set[str] = set()
+        self.controls: list[dict[str, str]] = []
+        self.svgs: list[dict[str, str]] = []
+        self.asset_refs: list[str] = []
+        self._in_label = False
+        self._current_script_has_src = True
+        self._in_script = False
+        self._in_style = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        if "style" in attr_map:
+            self.style_attrs += 1
+
+        if tag == "html":
+            self.html_lang = attr_map.get("lang")
+        elif tag == "h1":
+            self.h1_count += 1
+        elif tag in {"header", "nav", "main", "footer"}:
+            self.landmarks.add(tag)
+        elif tag == "a" and attr_map.get("href", "").startswith("#"):
+            if "skip" in attr_map.get("class", "").lower():
+                self.skip_link_found = True
+        elif tag == "script":
+            self._in_script = True
+            src = attr_map.get("src", "")
+            self._current_script_has_src = bool(src)
+            if src:
+                self.asset_refs.append(src)
+        elif tag == "style":
+            self._in_style = True
+            self.inline_styles += 1
+        elif tag == "link" and attr_map.get("rel") == "stylesheet":
+            href = attr_map.get("href", "")
+            if href:
+                self.asset_refs.append(href)
+        elif tag == "label":
+            self._in_label = True
+            if "for" in attr_map:
+                self.label_fors.add(attr_map["for"])
+        elif tag in _FORM_CONTROL_TAGS:
+            self.controls.append(
+                {
+                    "tag": tag,
+                    "id": attr_map.get("id", ""),
+                    "aria_label": attr_map.get("aria-label", ""),
+                    "aria_labelledby": attr_map.get("aria-labelledby", ""),
+                    "wrapped_in_label": "yes" if self._in_label else "no",
+                }
+            )
+        elif tag == "svg":
+            self.svgs.append(
+                {
+                    "aria_hidden": attr_map.get("aria-hidden", ""),
+                    "aria_label": attr_map.get("aria-label", ""),
+                    "aria_labelledby": attr_map.get("aria-labelledby", ""),
+                }
+            )
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "script":
+            self._in_script = False
+        elif tag == "style":
+            self._in_style = False
+        elif tag == "label":
+            self._in_label = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_script and not self._current_script_has_src and data.strip():
+            self.inline_scripts += 1
+
+
+def _require_frontend() -> Path:
+    index_path = _STATIC_DIR / "index.html"
+    if not index_path.exists():
+        pytest.skip("Frontend assets not built yet (Phase 4).")
+    return index_path
+
+
+def test_frontend_html_csp_landmarks_and_a11y() -> None:
+    index_path = _require_frontend()
+    html_text = index_path.read_text(encoding="utf-8")
+    auditor = _FrontendHTMLAuditor()
+    auditor.feed(html_text)
+
+    assert auditor.html_lang
+    assert auditor.h1_count == 1
+    assert auditor.skip_link_found is True
+    assert {"header", "nav", "main", "footer"}.issubset(auditor.landmarks)
+    assert auditor.inline_scripts == 0
+    assert auditor.inline_styles == 0
+    assert auditor.style_attrs == 0
+    assert not _INLINE_STYLE_ATTR_RE.search(html_text)
+
+    for ctrl in auditor.controls:
+        has_label = bool(
+            ctrl["aria_label"]
+            or ctrl["aria_labelledby"]
+            or ctrl["wrapped_in_label"] == "yes"
+            or (ctrl["id"] and ctrl["id"] in auditor.label_fors)
+        )
+        assert has_label, f"Unlabeled form control: {ctrl}"
+
+    for svg in auditor.svgs:
+        assert (
+            svg["aria_hidden"] == "true" or bool(svg["aria_label"]) or bool(svg["aria_labelledby"])
+        ), f"Unlabeled decorative/informative SVG: {svg}"
+
+    for ref in auditor.asset_refs:
+        rel_path = ref.lstrip("/")
+        assert (_STATIC_DIR / rel_path).exists(), f"Missing referenced asset: {ref}"
+
+
+def test_frontend_js_has_no_unsafe_dom_sinks() -> None:
+    _require_frontend()
+    js_files = list((_STATIC_DIR / "js").glob("*.js"))
+    assert js_files, "Expected modular JS files under app/static/js"
+    for js_file in js_files:
+        text = js_file.read_text(encoding="utf-8")
+        match = _UNSAFE_DOM_RE.search(text)
+        assert match is None, f"Unsafe DOM API '{match.group(0)}' found in {js_file.name}"
