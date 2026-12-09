@@ -25,6 +25,46 @@ _SEVERITY_RANK: dict[Severity, int] = {
     Severity.INFO: 4,
 }
 
+_LINE_LENGTH_LIMIT = 120
+_DEEP_NESTING_SPACES = 20
+_DEEP_NESTING_TABS = 5
+_SECRET_SNIPPET_MAX_CHARS = 100
+_SECRET_MIN_MASK_LEN = 8
+_SECRET_PREFIX_LEN = 4
+
+_CRITICAL_OVERALL_CAP = 45
+_HIGH_OVERALL_CAP = 74
+_CROSS_CUTTING_PENALTY = 3
+_SEVERITY_PENALTIES: dict[Severity, int] = {
+    Severity.CRITICAL: 30,
+    Severity.HIGH: 18,
+    Severity.MEDIUM: 9,
+    Severity.LOW: 4,
+    Severity.INFO: 1,
+}
+_CATEGORY_SCORE_DIM: dict[IssueCategory, str] = {
+    IssueCategory.SECURITY: "security",
+    IssueCategory.PERFORMANCE: "performance",
+    IssueCategory.TESTING: "testability",
+}
+_SCORE_WEIGHTS: dict[str, float] = {
+    "security": 0.35,
+    "maintainability": 0.30,
+    "performance": 0.20,
+    "testability": 0.15,
+}
+_LANGUAGE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("python", re.compile(r"^\s*(?:def |class |from .+ import |import )", re.MULTILINE)),
+    (
+        "typescript",
+        re.compile(r"\b(?:interface |type [A-Z]\w*\s*=|:\s*(?:string|number|boolean)\b)"),
+    ),
+    ("javascript", re.compile(r"\b(?:const |let |function |=>|document\.|console\.log)\b")),
+    ("go", re.compile(r"\b(?:package main|func |fmt\.Print)\b")),
+    ("rust", re.compile(r"\b(?:fn |let mut |println!)\b")),
+    ("java", re.compile(r"\b(?:public class |System\.out\.println)\b")),
+)
+
 
 @dataclass(frozen=True, slots=True)
 class ScanRule:
@@ -354,13 +394,8 @@ RULES: tuple[ScanRule, ...] = (
 
 
 def _is_comment_only(stripped_line: str) -> bool:
-    return (
-        stripped_line.startswith("#")
-        or stripped_line.startswith("//")
-        or stripped_line.startswith("/*")
-        or stripped_line.startswith("*")
-        or stripped_line.startswith("--")
-    )
+    """Return True if a trimmed line begins with a recognized single-line comment prefix."""
+    return stripped_line.startswith(("#", "//", "/*", "*", "--"))
 
 
 def _redact_secrets(text: str) -> str:
@@ -370,22 +405,23 @@ def _redact_secrets(text: str) -> str:
         val = match.group(0)
         if val.startswith("-----BEGIN"):
             return "-----BEGIN [REDACTED PRIVATE KEY]-----"
-        if len(val) <= 8:
+        if len(val) <= _SECRET_MIN_MASK_LEN:
             return "[REDACTED]"
-        return f"{val[:4]}...[REDACTED]"
+        return f"{val[:_SECRET_PREFIX_LEN]}...[REDACTED]"
 
     return _SECRET_VALUE_RE.sub(_mask, text)
 
 
 def _matches_rule(rule: ScanRule, line: str) -> bool:
+    """Evaluate a single declarative ScanRule against one source line."""
     if rule.check_kind == "line_length":
-        return len(line) > 120
+        return len(line) > _LINE_LENGTH_LIMIT
     if rule.check_kind == "deep_nesting":
         if not line.strip():
             return False
         leading_spaces = len(line) - len(line.lstrip(" "))
         leading_tabs = len(line) - len(line.lstrip("\t"))
-        return leading_spaces >= 20 or leading_tabs >= 5
+        return leading_spaces >= _DEEP_NESTING_SPACES or leading_tabs >= _DEEP_NESTING_TABS
     if rule.check_kind == "yaml_unsafe":
         return bool(
             rule.pattern and rule.pattern.search(line) and not _YAML_SAFE_LOADER_RE.search(line)
@@ -405,12 +441,11 @@ def _iter_scannable_lines(code: str, mode: str) -> list[tuple[int, str]]:
         hunk_match = _HUNK_HEADER_RE.match(raw_line)
         if hunk_match:
             current_new_line = int(hunk_match.group(1))
+        elif raw_line.startswith("diff --git"):
+            current_new_line = None
+        elif raw_line.startswith(("index ", "--- ", "+++ ")):
             continue
-        if raw_line.startswith(("diff --git", "index ", "--- ", "+++ ")):
-            if raw_line.startswith("diff --git"):
-                current_new_line = None
-            continue
-        if raw_line.startswith("+"):
+        elif raw_line.startswith("+"):
             target_line = current_new_line if current_new_line is not None else diff_line_no
             scannable.append((target_line, raw_line[1:]))
             if current_new_line is not None:
@@ -418,6 +453,34 @@ def _iter_scannable_lines(code: str, mode: str) -> list[tuple[int, str]]:
         elif raw_line.startswith(" ") and current_new_line is not None:
             current_new_line += 1
     return scannable
+
+
+def _build_scanner_issue(rule: ScanRule, line_no: int, stripped: str, index: int) -> Issue:
+    """Create a normalized scanner Issue instance with secret redaction applied."""
+    explanation = rule.explanation
+    if rule.is_secret:
+        snippet = _redact_secrets(stripped[:_SECRET_SNIPPET_MAX_CHARS])
+        explanation = f"{rule.explanation} Matched pattern in: `{snippet}`."
+    return Issue(
+        id=f"SCN-{index:03d}",
+        source=IssueSource.SCANNER,
+        severity=rule.severity,
+        category=rule.category,
+        line=line_no,
+        title=rule.title,
+        explanation=explanation,
+        suggested_fix=rule.suggested_fix,
+    )
+
+
+def _matching_rules_for_line(line: str, stripped: str) -> list[ScanRule]:
+    """Return all static rules that fire on the given non-empty source line."""
+    is_comment = _is_comment_only(stripped)
+    return [
+        rule
+        for rule in RULES
+        if not (rule.skip_comments and is_comment) and _matches_rule(rule, line)
+    ]
 
 
 def scan_code(code: str, mode: str = "review") -> list[Issue]:
@@ -433,43 +496,41 @@ def scan_code(code: str, mode: str = "review") -> list[Issue]:
         stripped = line.strip()
         if not stripped:
             continue
-        is_comment = _is_comment_only(stripped)
-
-        for rule in RULES:
-            if rule.skip_comments and is_comment:
-                continue
-            if not _matches_rule(rule, line):
-                continue
-
+        for rule in _matching_rules_for_line(line, stripped):
             dedupe_key = (line_no, rule.id)
             if dedupe_key in seen_keys:
                 continue
             seen_keys.add(dedupe_key)
-
-            explanation = rule.explanation
-            if rule.is_secret:
-                snippet = _redact_secrets(stripped[:100])
-                explanation = f"{rule.explanation} Matched pattern in: `{snippet}`."
-
-            issues.append(
-                Issue(
-                    id=f"SCN-{len(issues) + 1:03d}",
-                    source=IssueSource.SCANNER,
-                    severity=rule.severity,
-                    category=rule.category,
-                    line=line_no,
-                    title=rule.title,
-                    explanation=explanation,
-                    suggested_fix=rule.suggested_fix,
-                )
-            )
+            issues.append(_build_scanner_issue(rule, line_no, stripped, len(issues) + 1))
 
     issues.sort(key=lambda item: (_SEVERITY_RANK[item.severity], item.line or 0, item.title))
-    capped = issues[:MAX_SCANNER_ISSUES]
     return [
         issue.model_copy(update={"id": f"SCN-{idx:03d}"})
-        for idx, issue in enumerate(capped, start=1)
+        for idx, issue in enumerate(issues[:MAX_SCANNER_ISSUES], start=1)
     ]
+
+
+def _apply_issue_penalty(dims: dict[str, int], issue: Issue) -> None:
+    """Deduct deterministic severity and cross-cutting penalties for a single issue."""
+    points = _SEVERITY_PENALTIES[issue.severity]
+    dim_key = _CATEGORY_SCORE_DIM.get(issue.category, "maintainability")
+    dims[dim_key] -= points
+
+    if issue.severity in (Severity.CRITICAL, Severity.HIGH):
+        dims["testability"] -= _CROSS_CUTTING_PENALTY
+        if issue.category == IssueCategory.SECURITY:
+            dims["maintainability"] -= _CROSS_CUTTING_PENALTY
+
+
+def _compute_overall_score(dims: dict[str, int], *, has_critical: bool, has_high: bool) -> int:
+    """Compute weighted overall score clamped to [0, 100] with severity caps."""
+    weighted = sum(_SCORE_WEIGHTS[dim] * dims[dim] for dim in _SCORE_WEIGHTS)
+    overall = round(weighted)
+    if has_critical:
+        overall = min(overall, _CRITICAL_OVERALL_CAP)
+    elif has_high:
+        overall = min(overall, _HIGH_OVERALL_CAP)
+    return max(0, min(100, overall))
 
 
 def baseline_scores(issues: Sequence[Issue]) -> Scores:
@@ -486,64 +547,21 @@ def baseline_scores(issues: Sequence[Issue]) -> Scores:
       0.35 * security + 0.30 * maintainability + 0.20 * performance + 0.15 * testability,
       capped at 45 if any critical issue exists and 74 if any high issue exists.
     """
-    penalties = {
-        Severity.CRITICAL: 30,
-        Severity.HIGH: 18,
-        Severity.MEDIUM: 9,
-        Severity.LOW: 4,
-        Severity.INFO: 1,
-    }
-    dims = {
-        "security": 100,
-        "maintainability": 100,
-        "performance": 100,
-        "testability": 100,
-    }
-
-    has_critical = False
-    has_high = False
+    dims = dict.fromkeys(_SCORE_WEIGHTS, 100)
     for issue in issues:
-        pts = penalties[issue.severity]
-        if issue.severity == Severity.CRITICAL:
-            has_critical = True
-        elif issue.severity == Severity.HIGH:
-            has_high = True
+        _apply_issue_penalty(dims, issue)
 
-        if issue.category == IssueCategory.SECURITY:
-            dims["security"] -= pts
-        elif issue.category == IssueCategory.PERFORMANCE:
-            dims["performance"] -= pts
-        elif issue.category == IssueCategory.TESTING:
-            dims["testability"] -= pts
-        else:
-            dims["maintainability"] -= pts
-
-        if issue.severity in (Severity.CRITICAL, Severity.HIGH):
-            dims["testability"] -= 3
-            if issue.category == IssueCategory.SECURITY:
-                dims["maintainability"] -= 3
-
-    for key in dims:
-        dims[key] = max(0, min(100, dims[key]))
-
-    overall = round(
-        0.35 * dims["security"]
-        + 0.30 * dims["maintainability"]
-        + 0.20 * dims["performance"]
-        + 0.15 * dims["testability"]
-    )
-    if has_critical:
-        overall = min(overall, 45)
-    elif has_high:
-        overall = min(overall, 74)
-    overall = max(0, min(100, overall))
+    clamped = {key: max(0, min(100, value)) for key, value in dims.items()}
+    has_critical = any(issue.severity == Severity.CRITICAL for issue in issues)
+    has_high = any(issue.severity == Severity.HIGH for issue in issues)
+    overall = _compute_overall_score(clamped, has_critical=has_critical, has_high=has_high)
 
     return Scores(
         overall=overall,
-        security=dims["security"],
-        maintainability=dims["maintainability"],
-        performance=dims["performance"],
-        testability=dims["testability"],
+        security=clamped["security"],
+        maintainability=clamped["maintainability"],
+        performance=clamped["performance"],
+        testability=clamped["testability"],
     )
 
 
@@ -553,19 +571,10 @@ def detect_language(code: str, requested: str = "auto", mode: str = "review") ->
         return requested
     if mode == "diff" or ("diff --git " in code and "@@ " in code):
         return "diff"
+    for language, pattern in _LANGUAGE_PATTERNS:
+        if pattern.search(code):
+            return language
     lowered = code.lower()
-    if re.search(r"^\s*(?:def |class |from .+ import |import )", code, re.MULTILINE):
-        return "python"
-    if re.search(r"\b(?:interface |type [A-Z]\w*\s*=|:\s*(?:string|number|boolean)\b)", code):
-        return "typescript"
-    if re.search(r"\b(?:const |let |function |=>|document\.|console\.log)\b", code):
-        return "javascript"
-    if re.search(r"\b(?:package main|func |fmt\.Print)\b", code):
-        return "go"
-    if re.search(r"\b(?:fn |let mut |println!)\b", code):
-        return "rust"
-    if re.search(r"\b(?:public class |System\.out\.println)\b", code):
-        return "java"
     if "select " in lowered and " from " in lowered:
         return "sql"
     return "plaintext"
