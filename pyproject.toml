@@ -2,7 +2,16 @@
 name = "devcopilot"
 version = "1.0.0"
 description = "Hybrid static + Gemini AI engineering lifecycle assistant"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0,<1.0.0",
+    "uvicorn>=0.32.0,<1.0.0",
+    "pydantic>=2.10.0,<3.0.0",
+    "google-genai>=1.0.0,<2.0.0",
+]
+
+[tool.vercel]
+entrypoint = "app.main:app"
 
 [tool.ruff]
 target-version = "py312"

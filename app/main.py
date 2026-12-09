@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import mimetypes
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +15,12 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.analyzer import HybridAnalyzer
-from app.config import (
+_ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(_ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(_ROOT_DIR))
+
+from app.analyzer import HybridAnalyzer  # noqa: E402
+from app.config import (  # noqa: E402
     APP_NAME,
     APP_VERSION,
     MAX_CODE_CHARS,
@@ -24,14 +29,14 @@ from app.config import (
     Settings,
     load_settings,
 )
-from app.logging_setup import configure_logging
-from app.middleware import (
+from app.logging_setup import configure_logging  # noqa: E402
+from app.middleware import (  # noqa: E402
     BodySizeLimitMiddleware,
     RequestContextMiddleware,
     build_security_headers,
 )
-from app.ratelimit import SlidingWindowRateLimiter, extract_client_ip
-from app.schemas import (
+from app.ratelimit import SlidingWindowRateLimiter, extract_client_ip  # noqa: E402
+from app.schemas import (  # noqa: E402
     AnalyzeRequest,
     AnalyzeResponse,
     ErrorResponse,
