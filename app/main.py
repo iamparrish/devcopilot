@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -210,6 +210,12 @@ def create_app(
             )
 
         return await app_analyzer.analyze(body, request_id=request_id)
+
+    @application.get("/favicon.ico", include_in_schema=False)
+    async def favicon_ico() -> FileResponse:
+        """Serve the SVG brand mark for legacy /favicon.ico requests without 404."""
+        favicon_path = (static_dir or _STATIC_DIR) / "favicon.svg"
+        return FileResponse(path=str(favicon_path), media_type="image/svg+xml")
 
     resolved_static = static_dir or _STATIC_DIR
     if resolved_static.is_dir():

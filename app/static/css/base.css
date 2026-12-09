@@ -10,10 +10,16 @@
 
 html {
   font-size: 16px;
-  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
 }
 
 body {
+  position: relative;
   margin: 0;
   min-height: 100vh;
   font-family: var(--font-sans);
@@ -21,13 +27,91 @@ body {
   line-height: 1.55;
   color: var(--text);
   background-color: var(--bg);
-  background-image:
-    radial-gradient(64rem 34rem at 12% -6%, var(--aurora-1), transparent 65%),
-    radial-gradient(56rem 28rem at 88% 2%, var(--aurora-2), transparent 65%),
-    radial-gradient(circle, var(--grid-dot) 1px, transparent 1px);
-  background-size: 100% 100%, 100% 100%, 24px 24px;
-  background-attachment: fixed;
+  background-image: radial-gradient(circle, var(--grid-dot) 1px, transparent 1px);
+  background-size: 24px 24px;
+  accent-color: var(--accent);
   -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+
+::selection {
+  background: var(--selection-bg);
+  color: var(--text);
+}
+
+/* Thin themed scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
+/* Background aurora layer & cursor spotlight (GPU-composited) */
+.aurora-layer {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.aurora-blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(56px);
+  will-change: transform;
+}
+
+.aurora-blob-a {
+  top: -120px;
+  left: -80px;
+  width: 620px;
+  height: 420px;
+  background: radial-gradient(circle, var(--aurora-1), transparent 70%);
+}
+
+.aurora-blob-b {
+  top: 40px;
+  right: -100px;
+  width: 540px;
+  height: 380px;
+  background: radial-gradient(circle, var(--aurora-2), transparent 70%);
+}
+
+body.animations-paused .aurora-blob {
+  animation-play-state: paused !important;
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: radial-gradient(
+      480px circle at var(--mx, 50%) var(--my, 18%),
+      var(--spotlight-color),
+      transparent 70%
+    );
+  }
 }
 
 h1,
@@ -42,8 +126,8 @@ h1,
 h2,
 h3,
 h4 {
-  line-height: 1.2;
-  letter-spacing: -0.02em;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
   color: var(--text);
 }
 
@@ -52,7 +136,7 @@ pre,
 textarea.code-input {
   font-family: var(--font-mono);
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.62;
 }
 
 button,
@@ -122,30 +206,74 @@ a:hover {
   }
 }
 
+/* Reduced-motion users get final states immediately */
+.reveal-item {
+  opacity: 1;
+  transform: none;
+}
+
 @media (prefers-reduced-motion: no-preference) {
+  body,
+  .card,
+  .topbar,
+  .editor-shell,
+  .select-input,
+  .log-input {
+    transition:
+      background-color 200ms ease,
+      color 200ms ease,
+      border-color 200ms ease;
+  }
+
   .btn,
   .tab-btn,
-  .chip-btn,
   .filter-chip,
   .lifecycle-chip,
-  .theme-btn,
-  .card {
+  .theme-btn {
     transition:
       background-color 150ms ease-out,
       border-color 150ms ease-out,
       color 150ms ease-out,
       transform 150ms ease-out,
-      box-shadow 150ms ease-out;
+      opacity 150ms ease-out;
   }
 
   .btn:active:not(:disabled) {
-    transform: translateY(1px);
+    transform: scale(0.98);
   }
 
-  @keyframes fadeRise {
+  @keyframes auroraDriftA {
+    0%,
+    100% {
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+    50% {
+      transform: translate3d(42px, 24px, 0) scale(1.06);
+    }
+  }
+
+  @keyframes auroraDriftB {
+    0%,
+    100% {
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+    50% {
+      transform: translate3d(-36px, 30px, 0) scale(1.05);
+    }
+  }
+
+  .aurora-blob-a {
+    animation: auroraDriftA 22s ease-in-out infinite;
+  }
+
+  .aurora-blob-b {
+    animation: auroraDriftB 26s ease-in-out infinite;
+  }
+
+  @keyframes headerDrop {
     from {
       opacity: 0;
-      transform: translateY(8px);
+      transform: translateY(-8px);
     }
     to {
       opacity: 1;
@@ -153,44 +281,148 @@ a:hover {
     }
   }
 
+  .topbar {
+    animation: headerDrop 280ms ease-out both;
+  }
+
+  @keyframes fadeRise {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .hero-stagger-1 {
+    animation: fadeRise 320ms cubic-bezier(0.22, 1, 0.36, 1) 40ms both;
+  }
+
+  .hero-stagger-2 {
+    animation: fadeRise 320ms cubic-bezier(0.22, 1, 0.36, 1) 110ms both;
+  }
+
+  .hero-stagger-3 {
+    animation: fadeRise 320ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+  }
+
+  .hero-stagger-4 {
+    animation: fadeRise 320ms cubic-bezier(0.22, 1, 0.36, 1) 250ms both;
+  }
+
+  .workspace-enter {
+    animation: fadeRise 360ms cubic-bezier(0.22, 1, 0.36, 1) 220ms both;
+  }
+
+  .workspace-enter-delay {
+    animation-delay: 300ms;
+  }
+
   .animate-enter {
-    animation: fadeRise 320ms ease-out both;
+    animation: fadeRise 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   .animate-enter-delay-1 {
-    animation-delay: 60ms;
+    animation-delay: 80ms;
   }
 
   .animate-enter-delay-2 {
-    animation-delay: 120ms;
+    animation-delay: 160ms;
   }
 
   .animate-enter-delay-3 {
-    animation-delay: 180ms;
+    animation-delay: 240ms;
   }
 
-  @keyframes shimmer {
+  .animate-enter-delay-4 {
+    animation-delay: 320ms;
+  }
+
+  .animate-enter-delay-5 {
+    animation-delay: 400ms;
+  }
+
+  .reveal-item {
+    opacity: 0;
+    transform: translateY(12px);
+    transition:
+      opacity 360ms ease-out,
+      transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .reveal-item.is-revealed {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  @keyframes floatSlow {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-6px);
+    }
+  }
+
+  @keyframes sparkleTwinkle {
+    0%,
+    100% {
+      opacity: 0.9;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.45;
+      transform: scale(0.8);
+    }
+  }
+
+  .empty-shield {
+    animation: floatSlow 4.2s ease-in-out infinite;
+  }
+
+  .empty-spark {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: sparkleTwinkle 3.2s ease-in-out infinite;
+  }
+
+  .empty-spark-b {
+    animation-delay: 1.4s;
+  }
+
+  @keyframes shimmerSweep {
     0% {
-      background-position: -200% 0;
+      transform: translateX(-100%);
     }
     100% {
-      background-position: 200% 0;
+      transform: translateX(100%);
     }
   }
 
-  .skeleton-line {
+  .skeleton-block::after,
+  .skeleton-ring::after {
+    content: "";
+    position: absolute;
+    inset: 0;
     background: linear-gradient(
       90deg,
-      var(--surface-2) 25%,
-      var(--border) 50%,
-      var(--surface-2) 75%
+      transparent 0%,
+      rgba(255, 255, 255, 0.24) 50%,
+      transparent 100%
     );
-    background-size: 200% 100%;
-    animation: shimmer 1.4s infinite linear;
+    transform: translateX(-100%);
+    animation: shimmerSweep 1.35s infinite linear;
   }
 
   .score-ring-arc {
-    transition: stroke-dashoffset 450ms ease-out;
+    transition: stroke-dashoffset 880ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .progress-fill {
+    transition: transform 750ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   @keyframes lineFlash {
@@ -213,6 +445,7 @@ a:hover {
     color: #14162b !important;
   }
 
+  .aurora-layer,
   .topbar,
   .hero,
   .input-pane,
@@ -220,8 +453,9 @@ a:hover {
   .site-footer,
   .filter-bar,
   .export-bar,
-  .history-drawer,
+  .history-backdrop,
   .toast-region,
+  .back-to-top,
   .no-print {
     display: none !important;
   }

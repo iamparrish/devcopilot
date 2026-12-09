@@ -4,23 +4,28 @@
 
 import { analyzeCode, fetchMeta, mapErrorToDisplay } from "./api.js";
 import { clearHistoryEntries, loadHistory, saveHistoryEntry } from "./history.js";
+import { indicatorMove, prefersReducedMotion, revealOnScroll, ripple } from "./motion.js";
 import { renderResults } from "./render.js";
 import { loadSamples } from "./samples.js";
 import { initTheme } from "./theme.js";
 
 const MAX_CODE_CHARS = 20_000;
 const PIPELINE_MESSAGES = [
-  "Validating input and rate limit budget…",
-  "Running deterministic static scanner rules…",
-  "Requesting Gemini hybrid lifecycle analysis…",
+  "Validating payload and checking rate limits…",
+  "Running deterministic static pattern rules…",
+  "Running Gemini line-by-line lifecycle review…",
   "Merging findings and computing ship verdict…",
 ];
 
 function init() {
   const refs = {
+    topbar: document.getElementById("topbar"),
+    scrollProgress: document.getElementById("scroll-progress"),
+    backToTopBtn: document.getElementById("back-to-top-btn"),
     aiStatusPill: document.getElementById("ai-status-pill"),
     aiStatusText: document.getElementById("ai-status-text"),
     themeButtons: document.querySelectorAll("[data-theme-choice]"),
+    modeTabsContainer: document.getElementById("mode-tabs"),
     modeTabs: Array.from(document.querySelectorAll("#mode-tabs [role='radio']")),
     lifecycleChips: Array.from(document.querySelectorAll("[data-lifecycle-mode]")),
     modeDescription: document.getElementById("mode-description"),
@@ -86,19 +91,119 @@ function init() {
     stepperTimer: null,
     lastFocusedBeforeModal: null,
     samplesByMode: {},
+    wasOverLimit: false,
   };
 
   initTheme(refs.themeButtons);
+  revealOnScroll("[data-reveal]");
+
   if (/Mac|iPhone|iPad/.test(navigator.platform || "")) {
     refs.shortcutHint.textContent = "Cmd+Enter";
   }
 
+  // Pause background aurora animations when tab is hidden
+  document.addEventListener("visibilitychange", () => {
+    document.body.classList.toggle("animations-paused", document.hidden);
+  });
+
+  // Topbar glass border, scroll progress bar, and back-to-top button
+  let scrollRaf = 0;
+  const syncScrollChrome = () => {
+    scrollRaf = 0;
+    const y = window.scrollY || 0;
+    if (refs.topbar) {
+      refs.topbar.classList.toggle("is-scrolled", y > 8);
+    }
+    if (refs.scrollProgress) {
+      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      const pct = Math.min(1, Math.max(0, y / maxScroll));
+      refs.scrollProgress.style.setProperty("--scroll-pct", String(pct));
+    }
+    if (refs.backToTopBtn) {
+      const visible = y > 360;
+      refs.backToTopBtn.hidden = !visible;
+      refs.backToTopBtn.classList.toggle("is-visible", visible);
+    }
+  };
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (!scrollRaf) {
+        scrollRaf = requestAnimationFrame(syncScrollChrome);
+      }
+    },
+    { passive: true }
+  );
+  syncScrollChrome();
+
+  if (refs.backToTopBtn) {
+    refs.backToTopBtn.addEventListener("click", () => {
+      window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    });
+  }
+
+  // Subtle cursor spotlight on hover-capable desktops
+  if (
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(hover: hover)").matches &&
+    !prefersReducedMotion()
+  ) {
+    let spotRaf = 0;
+    let lastX = 0;
+    let lastY = 0;
+    window.addEventListener(
+      "pointermove",
+      (event) => {
+        lastX = event.clientX;
+        lastY = event.clientY;
+        if (!spotRaf) {
+          spotRaf = requestAnimationFrame(() => {
+            spotRaf = 0;
+            document.body.style.setProperty("--mx", `${lastX}px`);
+            document.body.style.setProperty("--my", `${lastY}px`);
+          });
+        }
+      },
+      { passive: true }
+    );
+  }
+
+  // Click ripples on primary buttons
+  document.addEventListener("click", (event) => {
+    const btn = event.target instanceof Element ? event.target.closest(".btn-primary") : null;
+    if (btn && !btn.disabled) {
+      ripple(btn, event);
+    }
+  });
+
   const showToast = (text) => {
     const toast = document.createElement("div");
     toast.className = "toast";
-    toast.textContent = text;
+    toast.tabIndex = 0;
+    const msg = document.createElement("span");
+    msg.textContent = text;
+    const bar = document.createElement("span");
+    bar.className = "toast-bar";
+    bar.setAttribute("aria-hidden", "true");
+    toast.append(msg, bar);
     refs.toastRegion.appendChild(toast);
-    window.setTimeout(() => toast.remove(), 2600);
+
+    let remaining = 2600;
+    let startedAt = Date.now();
+    let timerId = window.setTimeout(() => toast.remove(), remaining);
+
+    const pause = () => {
+      window.clearTimeout(timerId);
+      remaining = Math.max(300, remaining - (Date.now() - startedAt));
+    };
+    const resume = () => {
+      startedAt = Date.now();
+      timerId = window.setTimeout(() => toast.remove(), remaining);
+    };
+    toast.addEventListener("mouseenter", pause);
+    toast.addEventListener("mouseleave", resume);
+    toast.addEventListener("focusin", pause);
+    toast.addEventListener("focusout", resume);
   };
 
   const copyText = async (text, label) => {
@@ -123,19 +228,35 @@ function init() {
     showToast(`Downloaded ${filename}`);
   };
 
+  const syncAnalyzeReadyPulse = () => {
+    const hasCode = refs.codeInput.value.trim().length > 0;
+    const withinLimit = refs.codeInput.value.length <= state.maxCodeChars;
+    const noResultsYet = refs.resultsOutput.hidden && !state.inFlightController;
+    refs.analyzeBtn.dataset.ready = hasCode && withinLimit && noResultsYet ? "true" : "false";
+  };
+
   let gutterTimer = null;
   const syncGutterAndCounter = () => {
     const text = refs.codeInput.value;
     const lineCount = text ? text.split(/\r?\n/).length : 1;
     const len = text.length;
     refs.charCounter.textContent = `${len.toLocaleString()} / ${state.maxCodeChars.toLocaleString()} chars · ${lineCount} line${lineCount === 1 ? "" : "s"}`;
-    if (len > state.maxCodeChars) {
+
+    const overLimit = len > state.maxCodeChars;
+    if (overLimit) {
       refs.charCounter.dataset.state = "limit";
+      if (!state.wasOverLimit && !prefersReducedMotion()) {
+        refs.charCounter.classList.remove("is-shaking");
+        void refs.charCounter.offsetWidth;
+        refs.charCounter.classList.add("is-shaking");
+      }
     } else if (len >= state.maxCodeChars * 0.85) {
       refs.charCounter.dataset.state = "warn";
     } else {
       refs.charCounter.dataset.state = "ok";
     }
+    state.wasOverLimit = overLimit;
+    syncAnalyzeReadyPulse();
 
     window.clearTimeout(gutterTimer);
     gutterTimer = window.setTimeout(() => {
@@ -183,11 +304,15 @@ function init() {
 
   const setMode = (nextMode) => {
     state.mode = nextMode;
+    let activeTab = null;
     for (const tab of refs.modeTabs) {
       const active = tab.dataset.mode === nextMode;
       tab.setAttribute("aria-checked", active ? "true" : "false");
       tab.tabIndex = active ? 0 : -1;
+      if (active) activeTab = tab;
     }
+    indicatorMove(refs.modeTabsContainer, activeTab);
+
     for (const chip of refs.lifecycleChips) {
       if (chip.dataset.lifecycleMode === nextMode) {
         chip.setAttribute("aria-current", "true");
@@ -203,6 +328,11 @@ function init() {
         : "Paste source code, a snippet, or drop a file here…";
     renderSampleMenu();
   };
+
+  window.addEventListener("resize", () => {
+    const activeTab = refs.modeTabs.find((tab) => tab.dataset.mode === state.mode) || null;
+    indicatorMove(refs.modeTabsContainer, activeTab);
+  });
 
   refs.modeTabs.forEach((tab, idx) => {
     tab.addEventListener("click", () => setMode(tab.dataset.mode));
@@ -300,11 +430,11 @@ function init() {
     refs.codeInput.value = "";
     refs.errorLogInput.value = "";
     refs.languageSelect.value = "auto";
-    syncGutterAndCounter();
     refs.emptyState.hidden = false;
     refs.loadingState.hidden = true;
     refs.errorState.hidden = true;
     refs.resultsOutput.hidden = true;
+    syncGutterAndCounter();
     refs.codeInput.focus();
   });
 
@@ -318,6 +448,7 @@ function init() {
     refs.loadingState.hidden = view !== "loading";
     refs.errorState.hidden = view !== "error";
     refs.resultsOutput.hidden = view !== "results";
+    syncAnalyzeReadyPulse();
   };
 
   const stopStepper = () => {
@@ -348,6 +479,7 @@ function init() {
     refs.analyzeBtn.setAttribute("aria-busy", busy ? "true" : "false");
     refs.analyzeBtn.firstElementChild.textContent = busy ? "Analyzing…" : "Analyze";
     refs.cancelBtn.hidden = !busy;
+    syncAnalyzeReadyPulse();
   };
 
   const renderHistoryDrawer = () => {
@@ -557,9 +689,13 @@ function init() {
   refs.heroDemoBtn.addEventListener("click", runDemo);
   refs.emptyDemoBtn.addEventListener("click", runDemo);
   refs.heroPasteBtn.addEventListener("click", () => refs.codeInput.focus());
-  refs.copyCiBtn.addEventListener("click", () =>
-    copyText(refs.ciCliSnippet.textContent || "", "CI command")
-  );
+  refs.copyCiBtn.addEventListener("click", () => {
+    copyText(refs.ciCliSnippet.textContent || "", "CI command");
+    refs.copyCiBtn.textContent = "✓ Copied";
+    window.setTimeout(() => {
+      refs.copyCiBtn.textContent = "Copy CI command";
+    }, 1500);
+  });
 
   document.addEventListener("keydown", (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {

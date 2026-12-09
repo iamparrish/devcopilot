@@ -5,6 +5,7 @@
 import { computeLineDiff } from "./diff.js";
 import { buildJsonReport, buildMarkdownReport } from "./export.js";
 import { tokenizeLine } from "./highlight.js";
+import { countUp, prefersReducedMotion } from "./motion.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -130,6 +131,17 @@ function el(tag, className, text) {
   return node;
 }
 
+function withCopyFeedback(btn, getText, label, onCopy) {
+  const defaultLabel = btn.textContent || "Copy";
+  btn.addEventListener("click", () => {
+    onCopy(getText(), label);
+    btn.textContent = "✓ Copied";
+    window.setTimeout(() => {
+      btn.textContent = defaultLabel;
+    }, 1500);
+  });
+}
+
 function createSvgIcon(kind) {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("width", "16");
@@ -143,12 +155,19 @@ function createSvgIcon(kind) {
   svg.setAttribute("aria-hidden", "true");
 
   const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("class", "verdict-icon-path");
   if (kind === "check") {
     path.setAttribute("d", "M20 6L9 17l-5-5");
   } else if (kind === "warning") {
-    path.setAttribute("d", "M12 9v4m0 4h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z");
+    path.setAttribute(
+      "d",
+      "M12 9v4m0 4h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"
+    );
   } else if (kind === "unverified") {
-    path.setAttribute("d", "M12 22c5.52 0 10-4.48 10-10S17.52 2 12 2 2 6.48 2 12s4.48 10 10 10zm0-14v4m0 4h.01");
+    path.setAttribute(
+      "d",
+      "M12 22c5.52 0 10-4.48 10-10S17.52 2 12 2 2 6.48 2 12s4.48 10 10 10zm0-14v4m0 4h.01"
+    );
   } else {
     path.setAttribute("d", "M18 6L6 18M6 6l12 12");
   }
@@ -184,15 +203,27 @@ function createScoreRing(score, isStaticOnly = false) {
   arc.setAttribute("cx", "64");
   arc.setAttribute("cy", "64");
   arc.setAttribute("r", "54");
-  arc.style.setProperty("--score-pct", isStaticOnly ? "0" : String(score));
+
+  const reduced = prefersReducedMotion();
+  if (isStaticOnly) {
+    arc.style.setProperty("--score-pct", "0");
+  } else if (reduced) {
+    arc.style.setProperty("--score-pct", String(score));
+  } else {
+    arc.style.setProperty("--score-pct", "0");
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => arc.style.setProperty("--score-pct", String(score)));
+    });
+  }
 
   svg.append(track, arc);
 
   const center = el("div", "score-ring-center");
-  center.append(
-    el("span", "score-ring-num", isStaticOnly ? "—" : score),
-    el("span", "score-ring-band", isStaticOnly ? "Static scan only" : band)
-  );
+  const numNode = el("span", "score-ring-num", isStaticOnly ? "—" : score);
+  if (!isStaticOnly) {
+    countUp(numNode, score, 900);
+  }
+  center.append(numNode, el("span", "score-ring-band", isStaticOnly ? "Static scan only" : band));
 
   wrap.append(svg, center);
   return wrap;
@@ -213,7 +244,15 @@ function createProgressBarRow(label, value, isStaticOnly = false) {
 
   const fill = el("div", "progress-fill");
   fill.setAttribute("data-band", band);
-  fill.style.setProperty("--bar-pct", isUnverifiedHundred ? "0%" : `${value}%`);
+  const targetScale = isUnverifiedHundred ? "0" : String(Math.max(0, Math.min(1, value / 100)));
+  if (prefersReducedMotion() || isUnverifiedHundred) {
+    fill.style.setProperty("--bar-scale", targetScale);
+  } else {
+    fill.style.setProperty("--bar-scale", "0");
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => fill.style.setProperty("--bar-scale", targetScale));
+    });
+  }
   track.appendChild(fill);
 
   const valNode = el("span", "score-bar-val", isUnverifiedHundred ? "—" : value);
@@ -226,16 +265,14 @@ function createProgressBarRow(label, value, isStaticOnly = false) {
  * @param {HTMLElement} container
  * @param {object} result
  * @param {string} sourceCode
- * @param {{ onCopy: (text: string, label: string) => void, onDownload: (filename: string, content: string, mime: string) => void }} handlers
+ * @param {{ onCopy: (text: string, label: string) => void, onDownload: (filename: string, content: string, mime: string) => void, onRetryWithAi?: () => void }} handlers
  */
 export function renderResults(container, result, sourceCode, handlers) {
   container.replaceChildren();
   const counts = summarizeIssueCounts(result.issues || []);
   const filterState = { severity: "all", category: "all" };
-
   const isStaticOnly = result.engine === "static-only";
 
-  // Prominent banner above results when AI did not run
   if (isStaticOnly) {
     const reasonText = formatNoticeReason(result.ai_notice);
     const banner = el("div", "ai-notice-banner animate-enter");
@@ -248,7 +285,7 @@ export function renderResults(container, result, sourceCode, handlers) {
       )
     );
     if (typeof handlers.onRetryWithAi === "function") {
-      const retryAiBtn = el("button", "btn btn-sm btn-primary", "Retry with AI");
+      const retryAiBtn = el("button", "btn btn-sm btn-primary btn-shine", "Retry with AI");
       retryAiBtn.type = "button";
       retryAiBtn.addEventListener("click", handlers.onRetryWithAi);
       banner.appendChild(retryAiBtn);
@@ -257,7 +294,7 @@ export function renderResults(container, result, sourceCode, handlers) {
   }
 
   // 1. Header card
-  const headerCard = el("article", "card result-header animate-enter");
+  const headerCard = el("article", "card card-accent-top result-header animate-enter");
   const headerRow = el("div", "result-meta-row");
   const titleHeading = el("h2", null, "Analysis Report");
   titleHeading.id = "results-heading";
@@ -285,7 +322,7 @@ export function renderResults(container, result, sourceCode, handlers) {
   reqWrap.appendChild(el("span", "mode-description", `ID: ${result.request_id}`));
   const copyReqBtn = el("button", "btn btn-sm", "Copy ID");
   copyReqBtn.type = "button";
-  copyReqBtn.addEventListener("click", () => handlers.onCopy(result.request_id, "Request ID"));
+  withCopyFeedback(copyReqBtn, () => result.request_id, "Request ID", handlers.onCopy);
   reqWrap.appendChild(copyReqBtn);
 
   headerRow.append(titleHeading, reqWrap);
@@ -293,7 +330,7 @@ export function renderResults(container, result, sourceCode, handlers) {
   container.appendChild(headerCard);
 
   // 2. Score panel + summary + Ship Verdict
-  const scoreCard = el("article", "card animate-enter animate-enter-delay-1");
+  const scoreCard = el("article", "card card-accent-top animate-enter animate-enter-delay-1");
   const scoreTopRow = el("div", "card-header-row");
   scoreTopRow.append(
     el("h3", null, isStaticOnly ? "Pattern Scan Summary" : "Quality & Security Scores"),
@@ -318,8 +355,7 @@ export function renderResults(container, result, sourceCode, handlers) {
   scoreGrid.appendChild(barsCol);
   scoreCard.appendChild(scoreGrid);
 
-  const summaryPara = el("p", null, result.summary);
-  summaryPara.className = "mode-description";
+  const summaryPara = el("p", "mode-description", result.summary);
   scoreCard.appendChild(summaryPara);
 
   const verdictMeta = getVerdictMeta(result.ship_verdict.label);
@@ -352,7 +388,15 @@ export function renderResults(container, result, sourceCode, handlers) {
 
   const categorySelect = el("select", "select-input");
   categorySelect.setAttribute("aria-label", "Filter issues by category");
-  for (const cat of ["all", "security", "bug", "performance", "maintainability", "style", "testing"]) {
+  for (const cat of [
+    "all",
+    "security",
+    "bug",
+    "performance",
+    "maintainability",
+    "style",
+    "testing",
+  ]) {
     const opt = el("option", null, cat === "all" ? "All categories" : cat);
     opt.value = cat;
     categorySelect.appendChild(opt);
@@ -363,27 +407,39 @@ export function renderResults(container, result, sourceCode, handlers) {
 
   const issueList = el("div", "issue-list");
 
-  const codeViewerSection = el("article", "card");
+  const codeViewerSection = el("article", "card animate-enter animate-enter-delay-4");
   codeViewerSection.appendChild(el("h3", null, "Annotated Source Viewer"));
   const codeViewer = el("div", "code-viewer");
+
+  const setHoveredLine = (lineNo, active) => {
+    if (!lineNo) return;
+    const target = codeViewer.querySelector(`[data-line-number="${lineNo}"]`);
+    if (target) target.classList.toggle("is-hovered", active);
+  };
 
   const jumpToLine = (lineNo) => {
     const target = codeViewer.querySelector(`[data-line-number="${lineNo}"]`);
     if (!target) return;
-    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    target.scrollIntoView({
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
+      block: "center",
+    });
     target.classList.remove("is-flashing");
-    // Trigger reflow so repeated clicks re-run the flash animation.
     void target.offsetWidth;
     target.classList.add("is-flashing");
   };
 
-  const renderIssueCards = () => {
+  const renderIssueCards = (animateReflow = false) => {
     issueList.replaceChildren();
+    if (animateReflow && !prefersReducedMotion()) {
+      issueList.classList.remove("is-reflowing");
+      void issueList.offsetWidth;
+      issueList.classList.add("is-reflowing");
+    }
+
     const visible = filterIssues(result.issues || [], filterState);
     if (visible.length === 0) {
-      issueList.appendChild(
-        el("p", "mode-description", "No issues match the selected filters.")
-      );
+      issueList.appendChild(el("p", "mode-description", "No issues match the selected filters."));
       return;
     }
 
@@ -393,12 +449,17 @@ export function renderResults(container, result, sourceCode, handlers) {
         details.open = true;
       }
 
+      if (issue.line) {
+        details.addEventListener("mouseenter", () => setHoveredLine(issue.line, true));
+        details.addEventListener("mouseleave", () => setHoveredLine(issue.line, false));
+      }
+
       const summary = el("summary", "issue-summary");
       const summaryMain = el("div", "issue-summary-main");
       const sevMeta = getSeverityMeta(issue.severity);
       const sevBadge = el("span", "sev-badge");
       sevBadge.setAttribute("data-severity", issue.severity);
-      sevBadge.append(el("span", null, sevMeta.shape), el("span", null, sevMeta.label));
+      sevBadge.append(el("span", "sev-symbol", sevMeta.shape), el("span", null, sevMeta.label));
 
       summaryMain.append(
         sevBadge,
@@ -410,6 +471,8 @@ export function renderResults(container, result, sourceCode, handlers) {
       const lineLabel = issue.line ? `Line ${issue.line}` : "File-level";
       summary.append(summaryMain, el("span", "mode-description", lineLabel));
 
+      const bodyWrap = el("div", "issue-body-wrap");
+      const bodyInner = el("div", "issue-body-inner");
       const body = el("div", "issue-body");
       body.appendChild(el("p", null, issue.explanation));
 
@@ -422,7 +485,7 @@ export function renderResults(container, result, sourceCode, handlers) {
       const actionsRow = el("div", "toolbar-group");
       const copyFixBtn = el("button", "btn btn-sm", "Copy fix");
       copyFixBtn.type = "button";
-      copyFixBtn.addEventListener("click", () => handlers.onCopy(issue.suggested_fix, "Suggested fix"));
+      withCopyFeedback(copyFixBtn, () => issue.suggested_fix, "Suggested fix", handlers.onCopy);
       actionsRow.appendChild(copyFixBtn);
 
       if (issue.line) {
@@ -433,7 +496,9 @@ export function renderResults(container, result, sourceCode, handlers) {
       }
 
       body.appendChild(actionsRow);
-      details.append(summary, body);
+      bodyInner.appendChild(body);
+      bodyWrap.appendChild(bodyInner);
+      details.append(summary, bodyWrap);
       issueList.appendChild(details);
     }
   };
@@ -449,7 +514,7 @@ export function renderResults(container, result, sourceCode, handlers) {
       for (const b of chipButtons) {
         b.setAttribute("aria-pressed", b === chip ? "true" : "false");
       }
-      renderIssueCards();
+      renderIssueCards(true);
     });
     chipButtons.push(chip);
     chipGroup.appendChild(chip);
@@ -457,7 +522,7 @@ export function renderResults(container, result, sourceCode, handlers) {
 
   categorySelect.addEventListener("change", () => {
     filterState.category = categorySelect.value;
-    renderIssueCards();
+    renderIssueCards(true);
   });
 
   showAllBtn.addEventListener("click", () => {
@@ -467,12 +532,12 @@ export function renderResults(container, result, sourceCode, handlers) {
     for (const [idx, b] of chipButtons.entries()) {
       b.setAttribute("aria-pressed", idx === 0 ? "true" : "false");
     }
-    renderIssueCards();
+    renderIssueCards(true);
   });
 
   filterBar.append(chipGroup, categorySelect, showAllBtn);
   issuesSection.append(issuesTop, filterBar, issueList);
-  renderIssueCards();
+  renderIssueCards(false);
   container.appendChild(issuesSection);
 
   // 6. Annotated source viewer
@@ -519,13 +584,13 @@ export function renderResults(container, result, sourceCode, handlers) {
 
   // 7. Mode-specific cards
   if (result.root_cause) {
-    const card = el("article", "card");
+    const card = el("article", "card animate-enter animate-enter-delay-5");
     card.append(el("h3", null, "Root Cause Analysis"), el("p", null, result.root_cause));
     container.appendChild(card);
   }
 
   if (result.pr) {
-    const prCard = el("article", "card");
+    const prCard = el("article", "card animate-enter animate-enter-delay-5");
     const prTop = el("div", "card-header-row");
     prTop.append(
       el("h3", null, `PR Review: ${result.pr.title}`),
@@ -544,13 +609,13 @@ export function renderResults(container, result, sourceCode, handlers) {
   }
 
   if (result.unit_tests) {
-    const testsCard = el("article", "card");
+    const testsCard = el("article", "card animate-enter animate-enter-delay-5");
     const top = el("div", "card-header-row");
     top.appendChild(el("h3", null, "Generated Unit Tests"));
     const btns = el("div", "toolbar-group");
     const copyTestsBtn = el("button", "btn btn-sm", "Copy tests");
     copyTestsBtn.type = "button";
-    copyTestsBtn.addEventListener("click", () => handlers.onCopy(result.unit_tests, "Unit tests"));
+    withCopyFeedback(copyTestsBtn, () => result.unit_tests, "Unit tests", handlers.onCopy);
     const dlTestsBtn = el("button", "btn btn-sm", "Download tests");
     dlTestsBtn.type = "button";
     dlTestsBtn.addEventListener("click", () => {
@@ -569,7 +634,7 @@ export function renderResults(container, result, sourceCode, handlers) {
   }
 
   if (result.untested_scenarios && result.untested_scenarios.length > 0) {
-    const scCard = el("article", "card");
+    const scCard = el("article", "card animate-enter animate-enter-delay-5");
     scCard.appendChild(el("h3", null, "Untested Scenarios Checklist"));
     const ul = el("ul", "checklist");
     for (const scenario of result.untested_scenarios) {
@@ -581,7 +646,7 @@ export function renderResults(container, result, sourceCode, handlers) {
 
   // 8. Improved code + LCS Diff toggle
   if (result.improved_code) {
-    const impCard = el("article", "card");
+    const impCard = el("article", "card animate-enter animate-enter-delay-5");
     const top = el("div", "card-header-row");
     top.appendChild(el("h3", null, "Improved Code"));
 
@@ -594,7 +659,7 @@ export function renderResults(container, result, sourceCode, handlers) {
     diffBtn.setAttribute("aria-pressed", "false");
     const copyImpBtn = el("button", "btn btn-sm", "Copy improved code");
     copyImpBtn.type = "button";
-    copyImpBtn.addEventListener("click", () => handlers.onCopy(result.improved_code, "Improved code"));
+    withCopyFeedback(copyImpBtn, () => result.improved_code, "Improved code", handlers.onCopy);
     controls.append(impBtn, diffBtn, copyImpBtn);
     top.appendChild(controls);
 
@@ -634,12 +699,10 @@ export function renderResults(container, result, sourceCode, handlers) {
   }
 
   // 9. Report export bar
-  const exportCard = el("article", "card export-bar");
+  const exportCard = el("article", "card export-bar animate-enter animate-enter-delay-5");
   const copyMdBtn = el("button", "btn btn-sm", "Copy report (Markdown)");
   copyMdBtn.type = "button";
-  copyMdBtn.addEventListener("click", () =>
-    handlers.onCopy(buildMarkdownReport(result), "Markdown report")
-  );
+  withCopyFeedback(copyMdBtn, () => buildMarkdownReport(result), "Markdown report", handlers.onCopy);
   const dlMdBtn = el("button", "btn btn-sm", "Download .md");
   dlMdBtn.type = "button";
   dlMdBtn.addEventListener("click", () =>

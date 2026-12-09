@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -59,9 +60,10 @@ class _FrontendHTMLAuditor(HTMLParser):
         elif tag == "style":
             self._in_style = True
             self.inline_styles += 1
-        elif tag == "link" and attr_map.get("rel") == "stylesheet":
+        elif tag == "link":
+            rel = attr_map.get("rel", "")
             href = attr_map.get("href", "")
-            if href:
+            if rel in {"stylesheet", "icon"} and href:
                 self.asset_refs.append(href)
         elif tag == "label":
             self._in_label = True
@@ -159,3 +161,18 @@ def test_frontend_defaults_use_ai_to_true() -> None:
     main_js = (_STATIC_DIR / "js" / "main.js").read_text(encoding="utf-8")
     assert "useAi: true" in main_js
     assert "use_ai: state.useAi" in main_js
+
+
+def test_favicon_exists_valid_xml_under_limit_and_linked() -> None:
+    index_path = _require_frontend()
+    favicon_path = _STATIC_DIR / "favicon.svg"
+    assert favicon_path.is_file()
+    raw = favicon_path.read_bytes()
+    assert len(raw) < 5120
+
+    root = ET.fromstring(raw.decode("utf-8"))  # noqa: S314 - parsing static repo favicon.svg
+    assert root.tag.endswith("svg")
+
+    html_text = index_path.read_text(encoding="utf-8")
+    assert 'href="/favicon.svg"' in html_text
+    assert 'type="image/svg+xml"' in html_text

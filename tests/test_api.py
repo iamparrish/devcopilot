@@ -185,3 +185,20 @@ async def test_static_js_mime_type_and_gzip_compression(
     assert js_res.headers.get("content-encoding") == "gzip"
     assert html_res.status_code == 200
     assert "script-src 'self'" in html_res.headers["content-security-policy"]
+
+
+@pytest.mark.anyio
+async def test_favicon_routes_return_svg_with_security_headers(static_settings: Settings) -> None:
+    app = create_app(static_settings)
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        svg_res = await client.get("/favicon.svg")
+        ico_res = await client.get("/favicon.ico")
+
+    assert svg_res.status_code == 200
+    assert "image/svg+xml" in svg_res.headers["content-type"]
+    assert "x-content-type-options" in svg_res.headers
+
+    assert ico_res.status_code == 200
+    assert "image/svg+xml" in ico_res.headers["content-type"]
+    assert "content-security-policy" in ico_res.headers
