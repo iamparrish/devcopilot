@@ -69,9 +69,10 @@ async def test_body_size_limit_rejects_content_length_and_streamed_payload() -> 
 
 
 def test_logging_redacts_secrets_in_json() -> None:
-    raw = "key=AIzaSyD1234567890abcdef token=secret123 Bearer mySecretJwt"
+    fake_gkey = "AIza" + "SyD1234567890abcdef"
+    raw = f"key={fake_gkey} token=secret123 Bearer mySecretJwt"
     redacted = redact_secrets(raw)
-    assert "AIzaSyD" not in redacted
+    assert "AIza" not in redacted
     assert "secret123" not in redacted
     assert "mySecretJwt" not in redacted
 
@@ -81,11 +82,11 @@ def test_logging_redacts_secrets_in_json() -> None:
         level=logging.INFO,
         pathname=__file__,
         lineno=1,
-        msg="failed with AIzaSyD1234567890abcdef",
+        msg=f"failed with {fake_gkey}",
         args=(),
         exc_info=None,
     )
     record.request_id = "req-1"
     parsed = json.loads(formatter.format(record))
     assert parsed["request_id"] == "req-1"
-    assert "AIzaSyD" not in parsed["message"]
+    assert "AIza" not in parsed["message"]

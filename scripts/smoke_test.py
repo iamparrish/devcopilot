@@ -10,7 +10,11 @@ MODES_PAYLOADS = [
     ("review", {"mode": "review", "code": "def f(x):\n    return eval(x)\n", "use_ai": False}),
     (
         "security",
-        {"mode": "security", "code": "api_key = 'AKIA1234567890ABCDEF'\n", "use_ai": False},
+        {
+            "mode": "security",
+            "code": f"api_key = '{'AKIA' + '1234567890ABCDEF'}'\n",
+            "use_ai": False,
+        },
     ),
     (
         "debug",

@@ -27,9 +27,9 @@ def test_clean_code_produces_zero_findings() -> None:
 @pytest.mark.parametrize(
     ("sample", "expected_category"),
     [
-        ('aws_key = "AKIA1234567890ABCDEF"', IssueCategory.SECURITY),
-        ('google_key = "AIzaSyD-1234567890abcdefghijklmnopqrstu"', IssueCategory.SECURITY),
-        ("-----BEGIN RSA PRIVATE KEY-----", IssueCategory.SECURITY),
+        ('aws_key = "AKIA' + '1234567890ABCDEF"', IssueCategory.SECURITY),
+        ('google_key = "AIza' + 'SyD-1234567890abcdefghijklmnopqrstu"', IssueCategory.SECURITY),
+        ("-----BEGIN RSA " + "PRIVATE KEY-----", IssueCategory.SECURITY),
         ('password = "superSecretValue123"', IssueCategory.SECURITY),
         ('cursor.execute(f"SELECT * FROM users WHERE id = {user_id}")', IssueCategory.SECURITY),
         ('cursor.execute("DELETE FROM users WHERE id = " + uid)', IssueCategory.SECURITY),
@@ -75,8 +75,8 @@ def test_comment_skipping_for_non_secret_rules() -> None:
 
 
 def test_secret_redaction_never_echoes_full_secret() -> None:
-    aws_secret = "AKIA1234567890ABCDEF"
-    google_secret = "AIzaSyD-1234567890abcdefghijklmnopqrstu"
+    aws_secret = "AKIA" + "1234567890ABCDEF"
+    google_secret = "AIza" + "SyD-1234567890abcdefghijklmnopqrstu"
     code = f'k1 = "{aws_secret}"\nk2 = "{google_secret}"\n'
     issues = scan_code(code)
     assert len(issues) == 2

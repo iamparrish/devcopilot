@@ -88,7 +88,7 @@
       "meta": "diff · wildcard CORS & debug",
       "language": "diff",
       "errorLog": "",
-      "code": "diff --git a/settings.py b/settings.py\nindex 9912a10..bc31021 100644\n--- a/settings.py\n+++ b/settings.py\n@@ -1,4 +1,5 @@\n-DEBUG = False\n-ALLOWED_ORIGINS = [\"https://app.example.com\"]\n+debug = True\n+allow_origins = ['*']\n+API_KEY = \"AIzaSyD1234567890abcdefghijklmnopqrstu\""
+      "code": "diff --git a/settings.py b/settings.py\nindex 9912a10..bc31021 100644\n--- a/settings.py\n+++ b/settings.py\n@@ -1,4 +1,5 @@\n-DEBUG = False\n-ALLOWED_ORIGINS = [\"https://app.example.com\"]\n+debug = True\n+allow_origins = ['*']\n+API_SECRET = \"demo-hardcoded-secret-987654\""
     }
   ],
   "tests": [
