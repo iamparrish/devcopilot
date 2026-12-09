@@ -8,8 +8,8 @@ import logging
 import random
 import re
 import time
-from collections.abc import Callable, Sequence
-from typing import Any
+from collections.abc import Awaitable, Callable, Sequence
+from typing import Protocol
 
 from google import genai
 from google.genai import errors as genai_errors
@@ -20,10 +20,11 @@ from app.cache import LRUTTLCache, make_cache_key
 from app.config import (
     AI_MAX_OUTPUT_TOKENS,
     AI_TEMPERATURE,
+    MAX_LANGUAGE_CHARS,
     AnalysisError,
     Settings,
 )
-from app.prompts import build_analysis_prompt
+from app.prompts import BuiltPrompt, build_analysis_prompt
 from app.scanner import baseline_scores, detect_language, scan_code, summarize_diff
 from app.schemas import (
     AnalysisMode,
@@ -57,6 +58,56 @@ _VALID_CATEGORIES = {c.value: c for c in IssueCategory}
 _VALID_RISK_LEVELS = {r.value: r for r in RiskLevel}
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 
+_API_ERROR_CATEGORIES: dict[int, str] = {
+    401: "auth_failed",
+    403: "auth_failed",
+    404: "model_not_found",
+    429: "quota_exceeded",
+    408: "timeout",
+    504: "timeout",
+}
+_TRANSIENT_API_CODES = frozenset({429, 500, 502, 503, 504})
+_SAFETY_FINISH_REASONS = frozenset(
+    {
+        types.FinishReason.SAFETY,
+        types.FinishReason.RECITATION,
+        types.FinishReason.BLOCKLIST,
+        types.FinishReason.PROHIBITED_CONTENT,
+        types.FinishReason.SPII,
+    }
+)
+
+_MAX_GEMINI_ATTEMPTS = 3
+_RETRY_BASE_SECONDS = 0.4
+_RETRY_MAX_JITTER_SECONDS = 0.25
+
+_MAX_AI_ISSUES = 30
+_MAX_TITLE_CHARS = 160
+_MAX_DETAIL_CHARS = 1000
+_MAX_SUMMARY_CHARS = 2000
+_MAX_ROOT_CAUSE_CHARS = 2500
+_MAX_UNIT_TESTS_CHARS = 12_000
+_MAX_IMPROVED_CODE_CHARS = 20_000
+_MAX_PR_COMMENTS = 25
+_MAX_PR_COMMENT_CHARS = 800
+_MAX_UNTESTED_SCENARIOS = 15
+_MAX_SCENARIO_CHARS = 300
+
+_STATIC_PR_HIGH_CHURN = 300
+_STATIC_PR_MEDIUM_CHURN = 80
+_STATIC_PR_MAX_FILES_IN_DESC = 5
+_STATIC_PR_MAX_COMMENTS = 10
+
+_SCORE_WEIGHTS: dict[str, float] = {
+    "security": 0.35,
+    "maintainability": 0.30,
+    "performance": 0.20,
+    "testability": 0.15,
+}
+_SECURITY_AI_HEADROOM = 10
+_CRITICAL_OVERALL_CAP = 45
+_HIGH_OVERALL_CAP = 74
+
 _NOTICE_MESSAGES: dict[str, str] = {
     "missing_key": "Gemini API key is not configured.",
     "auth_failed": "Gemini API authentication or permission failed.",
@@ -69,6 +120,32 @@ _NOTICE_MESSAGES: dict[str, str] = {
     "network_error": "Network or upstream service error contacting Gemini API.",
     "disabled_by_user": "AI review was disabled in request settings.",
 }
+
+
+class AsyncModelsProtocol(Protocol):
+    """Minimal async models interface required from a GenAI client."""
+
+    async def generate_content(
+        self,
+        *,
+        model: str,
+        contents: str,
+        config: types.GenerateContentConfig,
+    ) -> object: ...
+
+
+class AsyncGenAIProtocol(Protocol):
+    """Minimal async namespace required from a GenAI client."""
+
+    @property
+    def models(self) -> AsyncModelsProtocol: ...
+
+
+class GenAIClientProtocol(Protocol):
+    """Protocol satisfied by google.genai.Client and test doubles."""
+
+    @property
+    def aio(self) -> AsyncGenAIProtocol: ...
 
 
 # Flat, union-free, enum-free schema dedicated to Gemini structured JSON output.
@@ -124,39 +201,36 @@ class _SafetyBlockedError(Exception):
 
 
 def _format_notice(category: str) -> str:
+    """Format a safe human-readable AI notice prefixed with its machine category."""
     detail = _NOTICE_MESSAGES.get(category, _NOTICE_MESSAGES["network_error"])
     return f"{category}: {detail}"
 
 
 def _classify_failure(exc: Exception) -> str:
     """Map an exception into a safe, standardized ai_notice category."""
-    if isinstance(exc, _TruncatedOutputError):
-        return "truncated_output"
-    if isinstance(exc, _SafetyBlockedError):
-        return "safety_blocked"
-    if isinstance(exc, _ParseFailureError):
-        return "invalid_output"
-    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
-        return "timeout"
+    internal_map: tuple[tuple[type[Exception], str], ...] = (
+        (_TruncatedOutputError, "truncated_output"),
+        (_SafetyBlockedError, "safety_blocked"),
+        (_ParseFailureError, "invalid_output"),
+        (TimeoutError, "timeout"),
+    )
+    for exc_type, category in internal_map:
+        if isinstance(exc, exc_type):
+            return category
     if isinstance(exc, genai_errors.APIError):
         code = getattr(exc, "code", None)
-        if code in {401, 403}:
-            return "auth_failed"
-        if code == 404:
-            return "model_not_found"
-        if code == 429:
-            return "quota_exceeded"
-        if code in {408, 504}:
-            return "timeout"
-        return "network_error"
+        if isinstance(code, int):
+            return _API_ERROR_CATEGORIES.get(code, "network_error")
     return "network_error"
 
 
 def _clamp_score(value: int) -> int:
+    """Clamp an integer score to the inclusive [0, 100] range."""
     return max(0, min(100, int(value)))
 
 
 def _truncate_text(text: str, max_len: int) -> str:
+    """Trim whitespace and truncate text cleanly to at most max_len characters."""
     cleaned = text.strip()
     if len(cleaned) <= max_len:
         return cleaned
@@ -164,16 +238,16 @@ def _truncate_text(text: str, max_len: int) -> str:
 
 
 def _normalize_title(title: str) -> str:
+    """Normalize an issue title for duplicate detection across scanner and AI output."""
     return _NON_ALNUM_RE.sub(" ", title.lower()).strip()
 
 
 def _normalize_ai_issue(raw: AIIssueItem, idx: int, max_line: int | None) -> Issue:
+    """Convert raw structured AI issue data into a bounded domain Issue model."""
     severity = _VALID_SEVERITIES.get(raw.severity.strip().lower(), Severity.INFO)
     category = _VALID_CATEGORIES.get(raw.category.strip().lower(), IssueCategory.MAINTAINABILITY)
-    if raw.line < 1:
+    if raw.line < 1 or (max_line is not None and raw.line > max_line):
         line: int | None = None
-    elif max_line is not None and raw.line > max_line:
-        line = None
     else:
         line = raw.line
     return Issue(
@@ -182,9 +256,13 @@ def _normalize_ai_issue(raw: AIIssueItem, idx: int, max_line: int | None) -> Iss
         severity=severity,
         category=category,
         line=line,
-        title=_truncate_text(raw.title or "AI finding", 160),
-        explanation=_truncate_text(raw.explanation or "Detected by AI analysis.", 1000),
-        suggested_fix=_truncate_text(raw.suggested_fix or "Review and address this finding.", 1000),
+        title=_truncate_text(raw.title or "AI finding", _MAX_TITLE_CHARS),
+        explanation=_truncate_text(
+            raw.explanation or "Detected by AI analysis.", _MAX_DETAIL_CHARS
+        ),
+        suggested_fix=_truncate_text(
+            raw.suggested_fix or "Review and address this finding.", _MAX_DETAIL_CHARS
+        ),
     )
 
 
@@ -220,33 +298,37 @@ def _merge_scores(
     scanner_scores: Scores, ai_output: AIAnalysisOutput, issues: Sequence[Issue]
 ) -> Scores:
     """Combine scanner baseline scores with AI scores while preserving severe caps."""
+    del scanner_scores  # Recomputed from merged issues so scanner + AI findings both count.
     merged_baseline = baseline_scores(issues)
-    security = round(0.5 * merged_baseline.security + 0.5 * _clamp_score(ai_output.security_score))
-    maintainability = round(
-        0.5 * merged_baseline.maintainability + 0.5 * _clamp_score(ai_output.maintainability_score)
-    )
-    performance = round(
-        0.5 * merged_baseline.performance + 0.5 * _clamp_score(ai_output.performance_score)
-    )
-    testability = round(
-        0.5 * merged_baseline.testability + 0.5 * _clamp_score(ai_output.testability_score)
-    )
+    blended = {
+        "security": min(
+            round(0.5 * merged_baseline.security + 0.5 * _clamp_score(ai_output.security_score)),
+            merged_baseline.security + _SECURITY_AI_HEADROOM,
+        ),
+        "maintainability": round(
+            0.5 * merged_baseline.maintainability
+            + 0.5 * _clamp_score(ai_output.maintainability_score)
+        ),
+        "performance": round(
+            0.5 * merged_baseline.performance + 0.5 * _clamp_score(ai_output.performance_score)
+        ),
+        "testability": round(
+            0.5 * merged_baseline.testability + 0.5 * _clamp_score(ai_output.testability_score)
+        ),
+    }
 
-    security = min(security, merged_baseline.security + 10)
-    overall = round(
-        0.35 * security + 0.30 * maintainability + 0.20 * performance + 0.15 * testability
-    )
-    if any(i.severity == Severity.CRITICAL for i in issues):
-        overall = min(overall, 45)
-    elif any(i.severity == Severity.HIGH for i in issues):
-        overall = min(overall, 74)
+    overall = round(sum(_SCORE_WEIGHTS[dim] * blended[dim] for dim in _SCORE_WEIGHTS))
+    if any(issue.severity == Severity.CRITICAL for issue in issues):
+        overall = min(overall, _CRITICAL_OVERALL_CAP)
+    elif any(issue.severity == Severity.HIGH for issue in issues):
+        overall = min(overall, _HIGH_OVERALL_CAP)
 
     return Scores(
         overall=_clamp_score(overall),
-        security=_clamp_score(security),
-        maintainability=_clamp_score(maintainability),
-        performance=_clamp_score(performance),
-        testability=_clamp_score(testability),
+        security=_clamp_score(blended["security"]),
+        maintainability=_clamp_score(blended["maintainability"]),
+        performance=_clamp_score(blended["performance"]),
+        testability=_clamp_score(blended["testability"]),
     )
 
 
@@ -257,6 +339,7 @@ def _build_static_summary(
     verdict_reason: str,
     code: str,
 ) -> str:
+    """Build a clear, honest summary for static-only analysis responses."""
     if not issues:
         if mode == AnalysisMode.DIFF:
             files_changed, added, removed, _ = summarize_diff(code)
@@ -279,23 +362,27 @@ def _build_static_summary(
 
 
 def _build_static_pr(code: str, issues: Sequence[Issue]) -> PRMetadata:
+    """Generate deterministic PR metadata and comments from diff stats and static findings."""
     files_changed, added, removed, file_names = summarize_diff(code)
     has_critical_or_high = any(i.severity in (Severity.CRITICAL, Severity.HIGH) for i in issues)
-    if has_critical_or_high or (added + removed) > 300:
+    churn = added + removed
+    if has_critical_or_high or churn > _STATIC_PR_HIGH_CHURN:
         risk = RiskLevel.HIGH
-    elif issues or (added + removed) > 80:
+    elif issues or churn > _STATIC_PR_MEDIUM_CHURN:
         risk = RiskLevel.MEDIUM
     else:
         risk = RiskLevel.LOW
 
-    file_summary = ", ".join(file_names[:5]) if file_names else "diff patch"
+    file_summary = (
+        ", ".join(file_names[:_STATIC_PR_MAX_FILES_IN_DESC]) if file_names else "diff patch"
+    )
     comments = [
         PRReviewComment(
             file=file_names[0] if len(file_names) == 1 else None,
             line=issue.line,
             comment=f"[{issue.severity.value.upper()}] {issue.title}: {issue.suggested_fix}",
         )
-        for issue in issues[:10]
+        for issue in issues[:_STATIC_PR_MAX_COMMENTS]
     ]
     return PRMetadata(
         title=f"Review changes across {files_changed} file(s) (+{added}/-{removed})",
@@ -308,13 +395,174 @@ def _build_static_pr(code: str, issues: Sequence[Issue]) -> PRMetadata:
     )
 
 
+def _build_ai_pr_metadata(ai_output: AIAnalysisOutput) -> PRMetadata:
+    """Normalize structured PR metadata returned by Gemini for diff mode."""
+    risk = _VALID_RISK_LEVELS.get(ai_output.pr_risk_level.strip().lower(), RiskLevel.MEDIUM)
+    comments = [
+        PRReviewComment(
+            file=_truncate_text(c.file, _MAX_TITLE_CHARS) if c.file.strip() else None,
+            line=c.line if c.line >= 1 else None,
+            comment=_truncate_text(c.comment, _MAX_PR_COMMENT_CHARS),
+        )
+        for c in ai_output.pr_review_comments[:_MAX_PR_COMMENTS]
+        if c.comment.strip()
+    ]
+    return PRMetadata(
+        title=_truncate_text(ai_output.pr_title or "PR Diff Review", _MAX_TITLE_CHARS),
+        description=_truncate_text(
+            ai_output.pr_description or ai_output.summary, _MAX_SUMMARY_CHARS
+        ),
+        risk_level=risk,
+        review_comments=comments,
+    )
+
+
 def _is_transient_error(exc: Exception) -> bool:
-    if isinstance(exc, (TimeoutError, asyncio.TimeoutError, ConnectionError)):
+    """Return True if an AI call failure is transient and safe to retry with backoff."""
+    if isinstance(exc, (TimeoutError, ConnectionError)):
         return True
     if isinstance(exc, genai_errors.APIError):
         code = getattr(exc, "code", None)
-        return code in {429, 500, 502, 503, 504}
+        return code in _TRANSIENT_API_CODES
     return False
+
+
+def _validate_candidate_finish_reason(response: object) -> None:
+    """Raise internal truncation or safety error if the top Gemini candidate stopped early."""
+    candidates = getattr(response, "candidates", None) or []
+    if not candidates:
+        return
+    finish_reason = getattr(candidates[0], "finish_reason", None)
+    reason_str = str(finish_reason) if finish_reason is not None else ""
+    if finish_reason == types.FinishReason.MAX_TOKENS or "MAX_TOKENS" in reason_str:
+        raise _TruncatedOutputError("Gemini response truncated at max_output_tokens.")
+    if finish_reason in _SAFETY_FINISH_REASONS:
+        raise _SafetyBlockedError(f"Gemini response blocked by safety filter ({reason_str}).")
+
+
+def _extract_ai_output(response: object) -> AIAnalysisOutput:
+    """Validate and parse structured JSON returned by Gemini into AIAnalysisOutput."""
+    _validate_candidate_finish_reason(response)
+
+    raw_text = (getattr(response, "text", None) or "").strip()
+    if not raw_text:
+        raise _ParseFailureError("Gemini returned an empty response body.")
+    try:
+        parsed_json = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise _ParseFailureError("Gemini returned malformed JSON.") from exc
+    if not isinstance(parsed_json, dict) or "summary" not in parsed_json:
+        raise _ParseFailureError("Gemini JSON is missing required summary field.")
+    try:
+        return AIAnalysisOutput.model_validate(parsed_json)
+    except ValidationError as exc:
+        raise _ParseFailureError("Gemini JSON did not match expected schema.") from exc
+
+
+def _build_static_response(
+    *,
+    request: AnalyzeRequest,
+    request_id: str,
+    detected_lang: str,
+    scanner_issues: Sequence[Issue],
+    scanner_scores: Scores,
+    scanner_ms: int,
+    ai_notice: str | None,
+) -> AnalyzeResponse:
+    """Assemble a complete static-only response with an honest unverified/issue verdict."""
+    verdict = compute_ship_verdict(
+        scanner_issues,
+        engine=EngineType.STATIC_ONLY,
+        ai_notice=ai_notice,
+    )
+    pr_meta = (
+        _build_static_pr(request.code, scanner_issues)
+        if request.mode == AnalysisMode.DIFF
+        else None
+    )
+    return AnalyzeResponse(
+        request_id=request_id,
+        mode=request.mode,
+        engine=EngineType.STATIC_ONLY,
+        ai_notice=ai_notice,
+        summary=_build_static_summary(
+            request.mode, detected_lang, scanner_issues, verdict.reason, request.code
+        ),
+        detected_language=detected_lang,
+        scores=scanner_scores,
+        ship_verdict=verdict,
+        issues=list(scanner_issues),
+        root_cause=(
+            "Static-only mode: review the error log alongside scanner findings above."
+            if request.mode == AnalysisMode.DEBUG
+            else None
+        ),
+        unit_tests=None,
+        untested_scenarios=[],
+        improved_code=None,
+        pr=pr_meta,
+        timings_ms=TimingsMs(scanner=scanner_ms, ai=None),
+    )
+
+
+def _build_hybrid_response(
+    *,
+    request: AnalyzeRequest,
+    request_id: str,
+    detected_lang: str,
+    scanner_issues: Sequence[Issue],
+    scanner_scores: Scores,
+    scanner_ms: int,
+    ai_output: AIAnalysisOutput,
+    ai_ms: int,
+) -> AnalyzeResponse:
+    """Merge deterministic scanner results with normalized AI findings into a hybrid response."""
+    max_line = None if request.mode == AnalysisMode.DIFF else max(1, len(request.code.splitlines()))
+    normalized_ai_issues = [
+        _normalize_ai_issue(item, idx, max_line)
+        for idx, item in enumerate(ai_output.issues[:_MAX_AI_ISSUES], start=1)
+    ]
+    merged_issues = _merge_issues(scanner_issues, normalized_ai_issues)
+    verdict = compute_ship_verdict(merged_issues, engine=EngineType.HYBRID)
+    merged_scores = _merge_scores(scanner_scores, ai_output, merged_issues)
+
+    ai_lang = ai_output.detected_language.strip()[:MAX_LANGUAGE_CHARS]
+    final_lang = ai_lang if request.language == "auto" and ai_lang else detected_lang
+    pr_meta = _build_ai_pr_metadata(ai_output) if request.mode == AnalysisMode.DIFF else None
+
+    return AnalyzeResponse(
+        request_id=request_id,
+        mode=request.mode,
+        engine=EngineType.HYBRID,
+        ai_notice=None,
+        summary=_truncate_text(ai_output.summary, _MAX_SUMMARY_CHARS),
+        detected_language=final_lang,
+        scores=merged_scores,
+        ship_verdict=verdict,
+        issues=merged_issues,
+        root_cause=(
+            _truncate_text(ai_output.root_cause, _MAX_ROOT_CAUSE_CHARS)
+            if ai_output.root_cause.strip()
+            else None
+        ),
+        unit_tests=(
+            _truncate_text(ai_output.unit_tests, _MAX_UNIT_TESTS_CHARS)
+            if ai_output.unit_tests.strip()
+            else None
+        ),
+        untested_scenarios=[
+            _truncate_text(s, _MAX_SCENARIO_CHARS)
+            for s in ai_output.untested_scenarios[:_MAX_UNTESTED_SCENARIOS]
+            if s.strip()
+        ],
+        improved_code=(
+            _truncate_text(ai_output.improved_code, _MAX_IMPROVED_CODE_CHARS)
+            if ai_output.improved_code.strip()
+            else None
+        ),
+        pr=pr_meta,
+        timings_ms=TimingsMs(scanner=scanner_ms, ai=ai_ms),
+    )
 
 
 class HybridAnalyzer:
@@ -325,8 +573,8 @@ class HybridAnalyzer:
         settings: Settings,
         *,
         cache: LRUTTLCache[AnalyzeResponse] | None = None,
-        client_factory: Callable[[str], Any] | None = None,
-        sleep_fn: Callable[[float], Any] = asyncio.sleep,
+        client_factory: Callable[[str], GenAIClientProtocol] | None = None,
+        sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._settings = settings
         self._cache = cache or LRUTTLCache[AnalyzeResponse](
@@ -335,7 +583,7 @@ class HybridAnalyzer:
         )
         self._client_factory = client_factory or (lambda key: genai.Client(api_key=key))
         self._sleep = sleep_fn
-        self._client: Any | None = None
+        self._client: GenAIClientProtocol | None = None
         self._semaphore = asyncio.Semaphore(settings.gemini_concurrency_limit)
 
     @property
@@ -343,47 +591,44 @@ class HybridAnalyzer:
         """Return True if a non-empty Gemini API key is configured."""
         return bool(self._settings.gemini_api_key)
 
-    def _get_client(self) -> Any:
+    def _get_client(self) -> GenAIClientProtocol:
+        """Lazily construct and reuse the GenAI client from configured credentials."""
         if self._client is None:
             if not self._settings.gemini_api_key:
                 raise AnalysisError("GEMINI_API_KEY is not configured.")
             self._client = self._client_factory(self._settings.gemini_api_key)
         return self._client
 
-    def _extract_ai_output(self, response: Any) -> AIAnalysisOutput:
-        candidates = getattr(response, "candidates", None) or []
-        if candidates:
-            finish_reason = getattr(candidates[0], "finish_reason", None)
-            reason_str = str(finish_reason) if finish_reason is not None else ""
-            if finish_reason == types.FinishReason.MAX_TOKENS or "MAX_TOKENS" in reason_str:
-                raise _TruncatedOutputError("Gemini response truncated at max_output_tokens.")
-            if finish_reason in {
-                types.FinishReason.SAFETY,
-                types.FinishReason.RECITATION,
-                types.FinishReason.BLOCKLIST,
-                types.FinishReason.PROHIBITED_CONTENT,
-                types.FinishReason.SPII,
-            }:
-                raise _SafetyBlockedError(
-                    f"Gemini response blocked by safety filter ({reason_str})."
-                )
+    def _has_distinct_fallback(self) -> bool:
+        """Return True when a fallback model distinct from the primary model is configured."""
+        fallback = self._settings.gemini_fallback_model
+        return bool(fallback and fallback != self._settings.gemini_model)
 
-        raw_text = (getattr(response, "text", None) or "").strip()
-        if not raw_text:
-            raise _ParseFailureError("Gemini returned an empty response body.")
+    def _select_model_for_attempt(self, attempt: int, fallback_tried: bool) -> str:
+        """Choose primary or fallback Gemini model for the current retry attempt."""
+        is_last = attempt == _MAX_GEMINI_ATTEMPTS - 1
+        if (is_last or fallback_tried) and self._has_distinct_fallback():
+            return self._settings.gemini_fallback_model or self._settings.gemini_model
+        return self._settings.gemini_model
 
-        try:
-            parsed_json = json.loads(raw_text)
-        except json.JSONDecodeError as exc:
-            raise _ParseFailureError("Gemini returned malformed JSON.") from exc
-
-        if not isinstance(parsed_json, dict) or "summary" not in parsed_json:
-            raise _ParseFailureError("Gemini JSON is missing required summary field.")
-
-        try:
-            return AIAnalysisOutput.model_validate(parsed_json)
-        except ValidationError as exc:
-            raise _ParseFailureError("Gemini JSON did not match expected schema.") from exc
+    async def _invoke_gemini_once(
+        self,
+        client: GenAIClientProtocol,
+        model_name: str,
+        prompt: BuiltPrompt,
+        config: types.GenerateContentConfig,
+    ) -> AIAnalysisOutput:
+        """Execute one bounded, semaphore-guarded Gemini call and parse its JSON payload."""
+        async with self._semaphore:
+            response = await asyncio.wait_for(
+                client.aio.models.generate_content(
+                    model=model_name,
+                    contents=prompt.user_prompt,
+                    config=config,
+                ),
+                timeout=self._settings.gemini_timeout_seconds,
+            )
+        return _extract_ai_output(response)
 
     async def _call_gemini_with_retries(
         self,
@@ -391,9 +636,9 @@ class HybridAnalyzer:
         scanner_issues: Sequence[Issue],
         detected_language: str,
     ) -> tuple[AIAnalysisOutput, int]:
+        """Run Gemini analysis with bounded retries, model fallback, and parse recovery."""
         prompt = build_analysis_prompt(request, scanner_issues, detected_language)
         client = self._get_client()
-
         config = types.GenerateContentConfig(
             system_instruction=prompt.system_instruction,
             response_mime_type="application/json",
@@ -402,56 +647,81 @@ class HybridAnalyzer:
             max_output_tokens=AI_MAX_OUTPUT_TOKENS,
         )
 
-        # Up to 3 total attempts (initial + 2 retries); final attempt uses fallback model if set.
-        max_attempts = 3
         parse_retries_used = 0
         fallback_tried = False
         start = time.monotonic()
 
-        for attempt in range(max_attempts):
-            model_name = self._settings.gemini_model
-            has_distinct_fallback = bool(
-                self._settings.gemini_fallback_model
-                and self._settings.gemini_fallback_model != self._settings.gemini_model
-            )
-            if (attempt == max_attempts - 1 or fallback_tried) and has_distinct_fallback:
-                model_name = self._settings.gemini_fallback_model or self._settings.gemini_model
-
+        for attempt in range(_MAX_GEMINI_ATTEMPTS):
+            model_name = self._select_model_for_attempt(attempt, fallback_tried)
             try:
-                async with self._semaphore:
-                    response = await asyncio.wait_for(
-                        client.aio.models.generate_content(
-                            model=model_name,
-                            contents=prompt.user_prompt,
-                            config=config,
-                        ),
-                        timeout=self._settings.gemini_timeout_seconds,
-                    )
-                output = self._extract_ai_output(response)
+                output = await self._invoke_gemini_once(client, model_name, prompt, config)
                 elapsed_ms = max(1, round((time.monotonic() - start) * 1000))
                 return output, elapsed_ms
             except (_TruncatedOutputError, _SafetyBlockedError):
                 raise
             except _ParseFailureError:
-                if parse_retries_used >= 1 or attempt == max_attempts - 1:
+                if parse_retries_used >= 1 or attempt == _MAX_GEMINI_ATTEMPTS - 1:
                     raise
                 parse_retries_used += 1
-            except Exception as exc:
-                if (
+            except (genai_errors.APIError, TimeoutError, ConnectionError) as exc:
+                is_missing_primary = (
                     isinstance(exc, genai_errors.APIError)
                     and getattr(exc, "code", None) == 404
-                    and has_distinct_fallback
+                    and self._has_distinct_fallback()
                     and not fallback_tried
-                    and attempt < max_attempts - 1
-                ):
+                    and attempt < _MAX_GEMINI_ATTEMPTS - 1
+                )
+                if is_missing_primary:
                     fallback_tried = True
                     continue
-                if not _is_transient_error(exc) or attempt == max_attempts - 1:
+                if not _is_transient_error(exc) or attempt == _MAX_GEMINI_ATTEMPTS - 1:
                     raise
-                delay = (0.4 * (2**attempt)) + random.uniform(0.0, 0.25)  # noqa: S311
+                delay = (_RETRY_BASE_SECONDS * (2**attempt)) + random.uniform(  # noqa: S311
+                    0.0, _RETRY_MAX_JITTER_SECONDS
+                )
                 await self._sleep(delay)
 
         raise AnalysisError("Exceeded maximum Gemini retry attempts.")
+
+    async def _run_ai_stage(
+        self,
+        request: AnalyzeRequest,
+        request_id: str,
+        scanner_issues: Sequence[Issue],
+        detected_lang: str,
+    ) -> tuple[AIAnalysisOutput | None, int | None, str | None, bool]:
+        """Run AI enrichment when enabled and available, degrading safely on failure."""
+        if not request.use_ai:
+            return None, None, _format_notice("disabled_by_user"), False
+        if not self.ai_available:
+            _logger.warning(
+                "gemini analysis degraded",
+                extra={
+                    "request_id": request_id,
+                    "engine": EngineType.STATIC_ONLY.value,
+                    "ai_category": "missing_key",
+                    "error_type": "MissingKey",
+                },
+            )
+            return None, None, _format_notice("missing_key"), True
+
+        try:
+            ai_output, ai_ms = await self._call_gemini_with_retries(
+                request, scanner_issues, detected_lang
+            )
+            return ai_output, ai_ms, None, False
+        except Exception as exc:  # Intentional graceful-degradation boundary to static-only mode.
+            category = _classify_failure(exc)
+            _logger.warning(
+                "gemini analysis degraded",
+                extra={
+                    "request_id": request_id,
+                    "engine": EngineType.STATIC_ONLY.value,
+                    "ai_category": category,
+                    "error_type": type(exc).__name__,
+                },
+            )
+            return None, None, _format_notice(category), True
 
     async def analyze(self, request: AnalyzeRequest, request_id: str) -> AnalyzeResponse:
         """Analyze code or diff using deterministic scanner plus optional Gemini AI."""
@@ -479,150 +749,30 @@ class HybridAnalyzer:
         scanner_scores = baseline_scores(scanner_issues)
         scanner_ms = max(0, round((time.monotonic() - scan_start) * 1000))
 
-        ai_output: AIAnalysisOutput | None = None
-        ai_ms: int | None = None
-        ai_notice: str | None = None
-        degraded_from_ai_request = False
-
-        if not request.use_ai:
-            ai_notice = _format_notice("disabled_by_user")
-        elif not self.ai_available:
-            ai_notice = _format_notice("missing_key")
-            degraded_from_ai_request = True
-            _logger.warning(
-                "gemini analysis degraded",
-                extra={
-                    "request_id": request_id,
-                    "engine": EngineType.STATIC_ONLY.value,
-                    "ai_category": "missing_key",
-                    "error_type": "MissingKey",
-                },
-            )
-        else:
-            try:
-                ai_output, ai_ms = await self._call_gemini_with_retries(
-                    request, scanner_issues, detected_lang
-                )
-            except Exception as exc:
-                degraded_from_ai_request = True
-                category = _classify_failure(exc)
-                ai_notice = _format_notice(category)
-                _logger.warning(
-                    "gemini analysis degraded",
-                    extra={
-                        "request_id": request_id,
-                        "engine": EngineType.STATIC_ONLY.value,
-                        "ai_category": category,
-                        "error_type": type(exc).__name__,
-                    },
-                )
+        ai_output, ai_ms, ai_notice, degraded_from_ai_request = await self._run_ai_stage(
+            request, request_id, scanner_issues, detected_lang
+        )
 
         if ai_output is None:
-            verdict = compute_ship_verdict(
-                scanner_issues,
-                engine=EngineType.STATIC_ONLY,
-                ai_notice=ai_notice,
-            )
-            summary = _build_static_summary(
-                request.mode, detected_lang, scanner_issues, verdict.reason, request.code
-            )
-            pr_meta = (
-                _build_static_pr(request.code, scanner_issues)
-                if request.mode == AnalysisMode.DIFF
-                else None
-            )
-            result = AnalyzeResponse(
+            result = _build_static_response(
+                request=request,
                 request_id=request_id,
-                mode=request.mode,
-                engine=EngineType.STATIC_ONLY,
+                detected_lang=detected_lang,
+                scanner_issues=scanner_issues,
+                scanner_scores=scanner_scores,
+                scanner_ms=scanner_ms,
                 ai_notice=ai_notice,
-                summary=summary,
-                detected_language=detected_lang,
-                scores=scanner_scores,
-                ship_verdict=verdict,
-                issues=scanner_issues,
-                root_cause=(
-                    "Static-only mode: review the error log alongside scanner findings above."
-                    if request.mode == AnalysisMode.DEBUG
-                    else None
-                ),
-                unit_tests=None,
-                untested_scenarios=[],
-                improved_code=None,
-                pr=pr_meta,
-                timings_ms=TimingsMs(scanner=scanner_ms, ai=None),
             )
         else:
-            max_line = (
-                None
-                if request.mode == AnalysisMode.DIFF
-                else max(1, len(request.code.splitlines()))
-            )
-            normalized_ai_issues = [
-                _normalize_ai_issue(item, idx, max_line)
-                for idx, item in enumerate(ai_output.issues[:30], start=1)
-            ]
-            merged_issues = _merge_issues(scanner_issues, normalized_ai_issues)
-            verdict = compute_ship_verdict(merged_issues, engine=EngineType.HYBRID)
-            merged_scores = _merge_scores(scanner_scores, ai_output, merged_issues)
-
-            final_lang = (
-                ai_output.detected_language.strip()[:30]
-                if request.language == "auto" and ai_output.detected_language.strip()
-                else detected_lang
-            )
-
-            pr_meta = None
-            if request.mode == AnalysisMode.DIFF:
-                risk = _VALID_RISK_LEVELS.get(
-                    ai_output.pr_risk_level.strip().lower(), RiskLevel.MEDIUM
-                )
-                comments = [
-                    PRReviewComment(
-                        file=_truncate_text(c.file, 160) if c.file.strip() else None,
-                        line=c.line if c.line >= 1 else None,
-                        comment=_truncate_text(c.comment, 800),
-                    )
-                    for c in ai_output.pr_review_comments[:25]
-                    if c.comment.strip()
-                ]
-                pr_meta = PRMetadata(
-                    title=_truncate_text(ai_output.pr_title or "PR Diff Review", 160),
-                    description=_truncate_text(ai_output.pr_description or ai_output.summary, 2000),
-                    risk_level=risk,
-                    review_comments=comments,
-                )
-
-            result = AnalyzeResponse(
+            result = _build_hybrid_response(
+                request=request,
                 request_id=request_id,
-                mode=request.mode,
-                engine=EngineType.HYBRID,
-                ai_notice=None,
-                summary=_truncate_text(ai_output.summary, 2000),
-                detected_language=final_lang,
-                scores=merged_scores,
-                ship_verdict=verdict,
-                issues=merged_issues,
-                root_cause=(
-                    _truncate_text(ai_output.root_cause, 2500)
-                    if ai_output.root_cause.strip()
-                    else None
-                ),
-                unit_tests=(
-                    _truncate_text(ai_output.unit_tests, 12_000)
-                    if ai_output.unit_tests.strip()
-                    else None
-                ),
-                untested_scenarios=[
-                    _truncate_text(s, 300) for s in ai_output.untested_scenarios[:15] if s.strip()
-                ],
-                improved_code=(
-                    _truncate_text(ai_output.improved_code, 20_000)
-                    if ai_output.improved_code.strip()
-                    else None
-                ),
-                pr=pr_meta,
-                timings_ms=TimingsMs(scanner=scanner_ms, ai=ai_ms),
+                detected_lang=detected_lang,
+                scanner_issues=scanner_issues,
+                scanner_scores=scanner_scores,
+                scanner_ms=scanner_ms,
+                ai_output=ai_output,
+                ai_ms=ai_ms or 0,
             )
 
         # Never cache degraded static-only fallbacks when the user asked for AI.
