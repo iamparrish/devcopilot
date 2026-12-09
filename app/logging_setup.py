@@ -46,6 +46,7 @@ class JsonFormatter(logging.Formatter):
     """Format log records as single-line JSON with secret redaction."""
 
     def format(self, record: logging.LogRecord) -> str:
+        """Serialize a LogRecord to compact JSON with secret redaction applied."""
         payload: dict[str, object] = {
             "timestamp": datetime.now(UTC).isoformat(),
             "level": record.levelname,

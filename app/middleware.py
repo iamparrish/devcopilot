@@ -11,14 +11,11 @@ from typing import Any
 
 from app.config import MAX_BODY_BYTES
 
-ASGIApp = Callable[
-    [
-        MutableMapping[str, Any],
-        Callable[[], Awaitable[MutableMapping[str, Any]]],
-        Callable[[MutableMapping[str, Any]], Awaitable[None]],
-    ],
-    Awaitable[None],
-]
+ASGIScope = MutableMapping[str, Any]
+ASGIMessage = MutableMapping[str, Any]
+ASGIReceive = Callable[[], Awaitable[ASGIMessage]]
+ASGISend = Callable[[ASGIMessage], Awaitable[None]]
+ASGIApp = Callable[[ASGIScope, ASGIReceive, ASGISend], Awaitable[None]]
 
 _CSP_HEADER = (
     "default-src 'self'; "
@@ -54,6 +51,7 @@ _access_logger = logging.getLogger("devcopilot.access")
 
 
 def _extract_header(headers: list[tuple[bytes, bytes]], name: bytes) -> bytes | None:
+    """Return the first header value matching name case-insensitively, or None."""
     target = name.lower()
     for key, value in headers:
         if key.lower() == target:
@@ -62,12 +60,38 @@ def _extract_header(headers: list[tuple[bytes, bytes]], name: bytes) -> bytes | 
 
 
 def _upsert_header(headers: list[tuple[bytes, bytes]], name: bytes, value: bytes) -> None:
+    """Replace an existing header case-insensitively or append a new header entry."""
     target = name.lower()
     for idx, (existing_key, _) in enumerate(headers):
         if existing_key.lower() == target:
             headers[idx] = (existing_key, value)
             return
     headers.append((name, value))
+
+
+def _apply_response_headers(headers: list[tuple[bytes, bytes]], request_id: str, path: str) -> None:
+    """Inject request ID, security headers, and path-specific Cache-Control policy."""
+    _upsert_header(headers, b"x-request-id", request_id.encode("ascii"))
+    for header_name, header_value in _SECURITY_HEADERS:
+        _upsert_header(headers, header_name, header_value)
+
+    if path.startswith("/api"):
+        _upsert_header(headers, b"cache-control", b"no-store")
+    elif (path == "/" or path.startswith(("/css/", "/js/"))) and _extract_header(
+        headers, b"cache-control"
+    ) is None:
+        _upsert_header(headers, b"cache-control", b"no-cache")
+
+
+def _declared_content_length(headers: list[tuple[bytes, bytes]]) -> int | None:
+    """Parse an integer Content-Length header if present and valid ASCII digits."""
+    raw = _extract_header(headers, b"content-length")
+    if raw is None:
+        return None
+    try:
+        return int(raw.decode("ascii").strip())
+    except ValueError:
+        return None
 
 
 class _PayloadTooLarge(Exception):
@@ -80,12 +104,8 @@ class RequestContextMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
-    async def __call__(
-        self,
-        scope: MutableMapping[str, Any],
-        receive: Callable[[], Awaitable[MutableMapping[str, Any]]],
-        send: Callable[[MutableMapping[str, Any]], Awaitable[None]],
-    ) -> None:
+    async def __call__(self, scope: ASGIScope, receive: ASGIReceive, send: ASGISend) -> None:
+        """Assign a request ID, inject security headers, and emit structured access logs."""
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
@@ -99,21 +119,13 @@ class RequestContextMiddleware:
         start_time = time.monotonic()
         status_code = 500
 
-        async def send_with_headers(message: MutableMapping[str, Any]) -> None:
+        async def send_with_headers(message: ASGIMessage) -> None:
+            """Apply response headers when the ASGI response starts."""
             nonlocal status_code
             if message["type"] == "http.response.start":
                 status_code = int(message.get("status", 500))
                 headers = list(message.get("headers", []))
-                _upsert_header(headers, b"x-request-id", request_id.encode("ascii"))
-                for header_name, header_value in _SECURITY_HEADERS:
-                    _upsert_header(headers, header_name, header_value)
-
-                if path.startswith("/api"):
-                    _upsert_header(headers, b"cache-control", b"no-store")
-                elif path == "/" or path.startswith(("/css/", "/js/")):
-                    if _extract_header(headers, b"cache-control") is None:
-                        _upsert_header(headers, b"cache-control", b"no-cache")
-
+                _apply_response_headers(headers, request_id, path)
                 message["headers"] = headers
             await send(message)
 
@@ -140,11 +152,8 @@ class BodySizeLimitMiddleware:
         self.app = app
         self.max_body_bytes = max_body_bytes
 
-    async def _send_413(
-        self,
-        scope: MutableMapping[str, Any],
-        send: Callable[[MutableMapping[str, Any]], Awaitable[None]],
-    ) -> None:
+    async def _send_413(self, scope: ASGIScope, send: ASGISend) -> None:
+        """Write a JSON HTTP 413 payload-too-large response."""
         request_id = str(scope.get("state", {}).get("request_id") or uuid.uuid4().hex)
         body = json.dumps(
             {
@@ -165,41 +174,32 @@ class BodySizeLimitMiddleware:
         )
         await send({"type": "http.response.body", "body": body, "more_body": False})
 
-    async def __call__(
-        self,
-        scope: MutableMapping[str, Any],
-        receive: Callable[[], Awaitable[MutableMapping[str, Any]]],
-        send: Callable[[MutableMapping[str, Any]], Awaitable[None]],
-    ) -> None:
+    async def __call__(self, scope: ASGIScope, receive: ASGIReceive, send: ASGISend) -> None:
+        """Enforce body size limits from Content-Length and while streaming request chunks."""
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
-        headers = list(scope.get("headers", []))
-        content_length_raw = _extract_header(headers, b"content-length")
-        if content_length_raw is not None:
-            try:
-                content_length = int(content_length_raw.decode("ascii").strip())
-            except ValueError:
-                content_length = -1
-            if content_length > self.max_body_bytes:
-                await self._send_413(scope, send)
-                return
+        declared = _declared_content_length(list(scope.get("headers", [])))
+        if declared is not None and declared > self.max_body_bytes:
+            await self._send_413(scope, send)
+            return
 
         bytes_received = 0
         response_started = False
 
-        async def guarded_receive() -> MutableMapping[str, Any]:
+        async def guarded_receive() -> ASGIMessage:
+            """Accumulate streamed request bytes and abort if the cap is exceeded."""
             nonlocal bytes_received
             message = await receive()
             if message["type"] == "http.request":
-                chunk = message.get("body", b"")
-                bytes_received += len(chunk)
+                bytes_received += len(message.get("body", b""))
                 if bytes_received > self.max_body_bytes:
                     raise _PayloadTooLarge()
             return message
 
-        async def tracked_send(message: MutableMapping[str, Any]) -> None:
+        async def tracked_send(message: ASGIMessage) -> None:
+            """Track whether response headers have already been sent downstream."""
             nonlocal response_started
             if message["type"] == "http.response.start":
                 response_started = True
