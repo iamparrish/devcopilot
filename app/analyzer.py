@@ -66,6 +66,7 @@ _API_ERROR_CATEGORIES: dict[int, str] = {
     408: "timeout",
     504: "timeout",
 }
+_HTTP_NOT_FOUND = 404
 _TRANSIENT_API_CODES = frozenset({429, 500, 502, 503, 504})
 _SAFETY_FINISH_REASONS = frozenset(
     {
@@ -666,7 +667,7 @@ class HybridAnalyzer:
             except (genai_errors.APIError, TimeoutError, ConnectionError) as exc:
                 is_missing_primary = (
                     isinstance(exc, genai_errors.APIError)
-                    and getattr(exc, "code", None) == 404
+                    and getattr(exc, "code", None) == _HTTP_NOT_FOUND
                     and self._has_distinct_fallback()
                     and not fallback_tried
                     and attempt < _MAX_GEMINI_ATTEMPTS - 1

@@ -18,15 +18,20 @@ target-version = "py312"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "S"]
-ignore = [
-    # S101: assert statements are standard and expected in pytest tests (scoped below too)
-    # S105/S106: rule definitions & tests intentionally contain example secret patterns
-]
+select = ["E", "F", "I", "B", "UP", "SIM", "C4", "C90", "S"]
+ignore = []
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106", "S108"]
+# E402: Vercel serverless entrypoint prepends repo root to sys.path before app imports
+"app/main.py" = ["E402"]
+# S105/S106: static scanner rule definitions intentionally describe secret pattern strings
 "app/scanner.py" = ["S105", "S106"]
+# S101/S105/S106/S108: pytest assertions and intentional insecure/tmp test fixtures
+"tests/**" = ["S101", "S105", "S106", "S108"]
+# S101: smoke_test.py uses assertions to verify HTTP endpoint contracts
 "scripts/**" = ["S101"]
 
 [tool.pytest.ini_options]

@@ -18,10 +18,10 @@ If `GEMINI_API_KEY` is missing, rate-limited, truncated, or unavailable, DevCopi
 
 | Scoring Parameter | Concrete Evidence in Repository |
 | --- | --- |
-| **1. Code quality** | Modular backend (`app/config.py`, `app/schemas.py`, `app/scanner.py`, `app/verdict.py`, `app/analyzer.py`, `app/prompts.py`), strict typing & docstrings, `pyproject.toml` Ruff rules (`E,F,I,B,UP,S`), `ruff check .` & `ruff format --check .`. |
+| **1. Code quality** | Modular backend (`app/config.py`, `app/schemas.py`, `app/scanner.py`, `app/verdict.py`, `app/analyzer.py`, `app/prompts.py`, `app/cli.py`, `app/middleware.py`, `app/main.py`), Protocols & complete type hints (`mypy` clean), docstrings/JSDoc, `pyproject.toml` Ruff rules (`E,F,I,B,UP,SIM,C4,C90,S`, `max-complexity = 10`), `ruff check .` & `ruff format --check .`. |
 | **2. Security** | Pure ASGI `BodySizeLimitMiddleware` (100 KB cap before parsing) & `RequestContextMiddleware` (`app/middleware.py`), strict CSP + security headers, prompt-injection delimiters & neutralization (`app/prompts.py`), trusted-hop `X-Forwarded-For` sliding-window rate limiter (`app/ratelimit.py`), ReDoS-safe scanner (`app/scanner.py`), secret redaction in logs/explanations (`app/logging_setup.py`), zero unsafe DOM sinks (`tests/test_frontend_static.py`). |
 | **3. Efficiency** | Thread-safe SHA-256 LRU+TTL cache (`app/cache.py`), async `client.aio` + `asyncio.Semaphore` concurrency cap (`app/analyzer.py`), `GZipMiddleware`, linear-time scanner (`tests/test_scanner.py::test_pathological_20k_input_scans_under_one_second`), zero-framework vanilla ES modules (`app/static/js/`). |
-| **4. Testing** | 85 Python tests (`tests/test_*.py`) with `>= 85%` coverage gate (`pytest --cov=app --cov-fail-under=85`), 7 Node.js unit tests (`tests/js/*.test.mjs`), shared contract fixture (`tests/fixtures/sample_response.json`, `tests/test_contract.py`), live smoke script (`scripts/smoke_test.py`), GitHub Actions CI (`.github/workflows/ci.yml`). |
+| **4. Testing** | 99 non-live Python tests (+ 1 live Gemini integration test) (`tests/test_*.py`) with `>= 85%` coverage gate (`pytest --cov=app --cov-fail-under=85`), 7 Node.js unit tests (`tests/js/*.test.mjs`), shared contract fixture (`tests/fixtures/sample_response.json`, `tests/test_contract.py`), live smoke script (`scripts/smoke_test.py`), GitHub Actions CI (`.github/workflows/ci.yml`). |
 | **5. Accessibility** | WCAG 2.1 AA contrast-verified light/dark/system palettes (`app/static/css/tokens.css`), landmarks, skip link, single `<h1>`, keyboard radiogroup tabs, `aria-live` regions, shape+text severity badges, `prefers-reduced-motion` (`app/static/css/base.css`), automated HTML/a11y audit (`tests/test_frontend_static.py`). |
 | **6. Problem statement alignment** | Full 5-stage lifecycle UI (`app/static/index.html`), deterministic CI/CD gate CLI (`app/cli.py`), reusable GitHub Actions gate example below, and graceful hybrid/static-only architecture. |
 
@@ -74,6 +74,23 @@ Open `http://127.0.0.1:8000` in your browser. Without `GEMINI_API_KEY`, DevCopil
 | `TRUSTED_PROXY_HOPS` | `1` | Proxy hops counted from the right of `X-Forwarded-For`. |
 | `ENABLE_DOCS` | `0` | Set to `1` to enable `/docs`, `/redoc`, and `/openapi.json`. |
 | `LOG_LEVEL` | `INFO` | Logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |
+
+## Code Quality
+
+DevCopilot enforces strict module boundaries, small single-purpose functions, complete type hints/JSDoc, and zero-build vanilla frontend separation:
+
+- **Backend Layout (`app/`)**: `config.py` (settings & constants), `schemas.py` (API/domain Pydantic contracts), `scanner.py` (declarative static rules), `verdict.py` (pure ship-gate policy), `prompts.py` (line-numbered prompt isolation), `analyzer.py` (`HybridAnalyzer` orchestration), `cache.py` (thread-safe LRU+TTL), `ratelimit.py` (trusted-hop sliding window), `middleware.py` (pure ASGI security/size caps), `logging_setup.py` (JSON redaction), `cli.py` (offline CI gate), and `main.py` (FastAPI wiring).
+- **Frontend Layout (`app/static/js/`)**: `api.js`, `diff.js`, `export.js`, `highlight.js`, `history.js`, `render.js`, `samples.js`, `theme.js` (single-responsibility ES modules) wired by `main.js`. CSS design tokens live exclusively in `app/static/css/tokens.css`.
+- **Checks**: Ruff enforces `E`, `F`, `I`, `B`, `UP`, `SIM`, `C4`, `C90` (`max-complexity = 10`), and `S` rules across `app/`, `tests/`, and `scripts/`.
+
+Run quality and test checks locally:
+
+```bash
+ruff check .
+ruff format --check .
+pytest -m "not live" --cov=app --cov-fail-under=85 -q
+node --test tests/js/*.test.mjs
+```
 
 ## Tests, Coverage & Lint
 
@@ -133,7 +150,7 @@ Exit codes: `0` (acceptable verdict), `1` (blocked / threshold failed), `2` (usa
 ## Accessibility & Design System
 
 - **Accessibility**: Semantic landmarks (`header`, `nav`, `main`, `footer`), skip link, single `<h1>`, keyboard-navigable mode radiogroup, `aria-live` status/results regions, focus move on results load, non-color severity indicators (shape + text), `>= 44px` touch targets, `prefers-reduced-motion` support, and WCAG 2.1 AA contrast (`>= 4.5:1`) verified across light and dark palettes.
-- **Design System**: System sans/mono typography, layered light (`#F6F7FB` / `#FFFFFF` / `#5343D6`) and dark (`#0C0E1A` / `#151829` / `#9A8DFF`) tokens, 3 shadow levels, CSS-only aurora/dot-grid backdrop, and print stylesheet.
+- **Design System**: System sans/mono typography, layered light (`#F6F7FB` / `#FFFFFF` / `#5343D6`) and dark (`#0E101D` / `#151829` / `#9A8DFF`) tokens in `app/static/css/tokens.css`, 1px borders with subtle surface elevation, and a print stylesheet.
 
 ## Deployment (Google Cloud Run)
 

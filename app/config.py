@@ -36,6 +36,7 @@ DEFAULT_RATE_LIMIT_PER_MINUTE = 10
 DEFAULT_TRUSTED_PROXY_HOPS = 1
 
 _DEFAULT_ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
+_MIN_QUOTED_VALUE_LEN = 2
 
 SUPPORTED_MODES: tuple[dict[str, str], ...] = (
     {
@@ -108,7 +109,7 @@ def _parse_dotenv_line(raw_line: str) -> tuple[str, str] | None:
     if not key:
         return None
     value = raw_value.strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+    if len(value) >= _MIN_QUOTED_VALUE_LEN and value[0] == value[-1] and value[0] in {"'", '"'}:
         value = value[1:-1]
     return key, value
 
