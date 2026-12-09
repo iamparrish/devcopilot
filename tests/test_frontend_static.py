@@ -37,21 +37,8 @@ class _FrontendHTMLAuditor(HTMLParser):
         self._in_script = False
         self._in_style = False
 
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        attr_map = {k.lower(): (v or "") for k, v in attrs}
-        if "style" in attr_map:
-            self.style_attrs += 1
-
-        if tag == "html":
-            self.html_lang = attr_map.get("lang")
-        elif tag == "h1":
-            self.h1_count += 1
-        elif tag in {"header", "nav", "main", "footer"}:
-            self.landmarks.add(tag)
-        elif tag == "a" and attr_map.get("href", "").startswith("#"):
-            if "skip" in attr_map.get("class", "").lower():
-                self.skip_link_found = True
-        elif tag == "script":
+    def _record_asset_or_link(self, tag: str, attr_map: dict[str, str]) -> None:
+        if tag == "script":
             self._in_script = True
             src = attr_map.get("src", "")
             self._current_script_has_src = bool(src)
@@ -65,7 +52,9 @@ class _FrontendHTMLAuditor(HTMLParser):
             href = attr_map.get("href", "")
             if rel in {"stylesheet", "icon"} and href:
                 self.asset_refs.append(href)
-        elif tag == "label":
+
+    def _record_control_or_svg(self, tag: str, attr_map: dict[str, str]) -> None:
+        if tag == "label":
             self._in_label = True
             if "for" in attr_map:
                 self.label_fors.add(attr_map["for"])
@@ -87,6 +76,28 @@ class _FrontendHTMLAuditor(HTMLParser):
                     "aria_labelledby": attr_map.get("aria-labelledby", ""),
                 }
             )
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        if "style" in attr_map:
+            self.style_attrs += 1
+
+        if tag == "html":
+            self.html_lang = attr_map.get("lang")
+        elif tag == "h1":
+            self.h1_count += 1
+        elif tag in {"header", "nav", "main", "footer"}:
+            self.landmarks.add(tag)
+        elif (
+            tag == "a"
+            and attr_map.get("href", "").startswith("#")
+            and "skip" in attr_map.get("class", "").lower()
+        ):
+            self.skip_link_found = True
+        elif tag in {"script", "style", "link"}:
+            self._record_asset_or_link(tag, attr_map)
+        else:
+            self._record_control_or_svg(tag, attr_map)
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "script":

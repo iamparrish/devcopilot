@@ -12,6 +12,10 @@
   --accent-strong: #4637bf;
   --accent-soft: rgba(83, 67, 214, 0.11);
   --on-accent: #ffffff;
+  --switch-thumb: #ffffff;
+  --print-bg: #ffffff;
+  --print-text: #14162b;
+  --print-border: #d9dce9;
   --ring: rgba(83, 67, 214, 0.35);
   --shadow-1: 0 1px 3px rgba(20, 22, 43, 0.06);
 

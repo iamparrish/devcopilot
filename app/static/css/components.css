@@ -1,3 +1,5 @@
+/* === Header & Navigation === */
+
 .topbar {
   position: sticky;
   top: 0;
@@ -265,6 +267,8 @@
   font-size: 11px;
   opacity: 0.85;
 }
+
+/* === Workspace & Input Editor === */
 
 .workspace {
   display: grid;
@@ -556,8 +560,10 @@
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #ffffff;
+  background: var(--switch-thumb);
 }
+
+/* === Pipeline Loading & Result Scores === */
 
 .switch-btn[aria-checked="true"] .switch-track {
   background: var(--accent);
@@ -874,6 +880,8 @@
   margin-top: 2px;
 }
 
+/* === Issues & Annotated Code Viewer === */
+
 .issue-list {
   display: flex;
   flex-direction: column;
@@ -1095,6 +1103,8 @@
   gap: var(--sp-3);
 }
 
+/* === How It Works, Footer & Dialogs === */
+
 .how-it-works {
   padding-block: var(--sp-8) var(--sp-12);
   border-top: 1px solid var(--border);
@@ -1241,8 +1251,12 @@ dialog.shortcuts-dialog::backdrop {
   gap: 6px;
 }
 
+/* === Responsive Breakpoints === */
+
 @media (max-width: 960px) {
-  .workspace {
+  /* === Workspace & Input Editor === */
+
+.workspace {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -1272,7 +1286,9 @@ dialog.shortcuts-dialog::backdrop {
 }
 
 @media (max-width: 768px) {
-  .topbar {
+  /* === Header & Navigation === */
+
+.topbar {
     position: static;
   }
 

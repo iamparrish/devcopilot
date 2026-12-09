@@ -9,6 +9,9 @@ import { loadSamples } from "./samples.js";
 import { initTheme } from "./theme.js";
 
 const MAX_CODE_CHARS = 20_000;
+const MAX_UPLOAD_BYTES = 150_000;
+const TOAST_DURATION_MS = 2600;
+const STEPPER_TICK_MS = 850;
 const PIPELINE_MESSAGES = [
   "Validating payload and checking rate limits…",
   "Running deterministic static pattern rules…",
@@ -16,8 +19,8 @@ const PIPELINE_MESSAGES = [
   "Merging findings and computing ship verdict…",
 ];
 
-function init() {
-  const refs = {
+function collectDomRefs() {
+  return {
     aiStatusPill: document.getElementById("ai-status-pill"),
     aiStatusText: document.getElementById("ai-status-text"),
     themeButtons: document.querySelectorAll("[data-theme-choice]"),
@@ -68,8 +71,10 @@ function init() {
     shortcutsCloseBtn: document.getElementById("shortcuts-close-btn"),
     toastRegion: document.getElementById("toast-region"),
   };
+}
 
-  const state = {
+function createInitialState() {
+  return {
     mode: "review",
     useAi: true,
     maxCodeChars: MAX_CODE_CHARS,
@@ -83,118 +88,110 @@ function init() {
     inFlightController: null,
     activeRequestSeq: 0,
     stepperTimer: null,
+    gutterTimer: null,
     lastFocusedBeforeModal: null,
     samplesByMode: {},
   };
+}
 
-  initTheme(refs.themeButtons);
-  if (/Mac|iPhone|iPad/.test(navigator.platform || "")) {
-    refs.shortcutHint.textContent = "Cmd+Enter";
+function showToast(toastRegion, text) {
+  const toast = document.createElement("div");
+  toast.className = "toast";
+  toast.textContent = text;
+  toastRegion.appendChild(toast);
+  window.setTimeout(() => toast.remove(), TOAST_DURATION_MS);
+}
+
+async function copyTextWithToast(toastRegion, text, label) {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(toastRegion, `${label} copied to clipboard`);
+  } catch {
+    showToast(toastRegion, `Could not copy ${label} automatically`);
   }
+}
 
-  const showToast = (text) => {
-    const toast = document.createElement("div");
-    toast.className = "toast";
-    toast.textContent = text;
-    refs.toastRegion.appendChild(toast);
-    window.setTimeout(() => toast.remove(), 2600);
-  };
+function downloadFileWithToast(toastRegion, filename, content, mime) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+  showToast(toastRegion, `Downloaded ${filename}`);
+}
 
-  const copyText = async (text, label) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast(`${label} copied to clipboard`);
-    } catch {
-      showToast(`Could not copy ${label} automatically`);
-    }
-  };
+function syncGutterAndCounter(refs, state) {
+  const text = refs.codeInput.value;
+  const lineCount = text ? text.split(/\r?\n/).length : 1;
+  const len = text.length;
+  refs.charCounter.textContent = `${len.toLocaleString()} / ${state.maxCodeChars.toLocaleString()} chars · ${lineCount} line${lineCount === 1 ? "" : "s"}`;
+  if (len > state.maxCodeChars) refs.charCounter.dataset.state = "limit";
+  else if (len >= state.maxCodeChars * 0.85) refs.charCounter.dataset.state = "warn";
+  else refs.charCounter.dataset.state = "ok";
 
-  const downloadFile = (filename, content, mime) => {
-    const blob = new Blob([content], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    showToast(`Downloaded ${filename}`);
-  };
-
-  let gutterTimer = null;
-  const syncGutterAndCounter = () => {
-    const text = refs.codeInput.value;
-    const lineCount = text ? text.split(/\r?\n/).length : 1;
-    const len = text.length;
-    refs.charCounter.textContent = `${len.toLocaleString()} / ${state.maxCodeChars.toLocaleString()} chars · ${lineCount} line${lineCount === 1 ? "" : "s"}`;
-    if (len > state.maxCodeChars) refs.charCounter.dataset.state = "limit";
-    else if (len >= state.maxCodeChars * 0.85) refs.charCounter.dataset.state = "warn";
-    else refs.charCounter.dataset.state = "ok";
-
-    window.clearTimeout(gutterTimer);
-    gutterTimer = window.setTimeout(() => {
-      refs.gutter.textContent = Array.from({ length: lineCount }, (_, idx) => String(idx + 1)).join("\n");
-      refs.gutter.scrollTop = refs.codeInput.scrollTop;
-    }, 30);
-  };
-
-  refs.codeInput.addEventListener("scroll", () => {
+  window.clearTimeout(state.gutterTimer);
+  state.gutterTimer = window.setTimeout(() => {
+    refs.gutter.textContent = Array.from({ length: lineCount }, (_, idx) => String(idx + 1)).join("\n");
     refs.gutter.scrollTop = refs.codeInput.scrollTop;
-  });
-  refs.codeInput.addEventListener("input", syncGutterAndCounter);
+  }, 30);
+}
 
-  const renderSampleMenu = () => {
-    refs.sampleMenu.replaceChildren();
-    for (const sample of state.samplesByMode[state.mode] || []) {
-      const item = document.createElement("button");
-      item.type = "button";
-      item.className = "sample-item";
-      item.setAttribute("role", "menuitem");
+function renderSampleMenu(refs, state) {
+  refs.sampleMenu.replaceChildren();
+  for (const sample of state.samplesByMode[state.mode] || []) {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "sample-item";
+    item.setAttribute("role", "menuitem");
 
-      const title = document.createElement("span");
-      title.className = "sample-item-title";
-      title.textContent = sample.title;
-      const meta = document.createElement("span");
-      meta.className = "sample-item-meta";
-      meta.textContent = sample.meta;
+    const title = document.createElement("span");
+    title.className = "sample-item-title";
+    title.textContent = sample.title;
+    const meta = document.createElement("span");
+    meta.className = "sample-item-meta";
+    meta.textContent = sample.meta;
 
-      item.append(title, meta);
-      item.addEventListener("click", () => {
-        refs.codeInput.value = sample.code;
-        refs.languageSelect.value = sample.language;
-        refs.errorLogInput.value = sample.errorLog || "";
-        syncGutterAndCounter();
-        refs.sampleMenu.hidden = true;
-        refs.sampleMenuBtn.setAttribute("aria-expanded", "false");
-        showToast(`Loaded sample: ${sample.title}`);
-      });
-      refs.sampleMenu.appendChild(item);
-    }
-  };
+    item.append(title, meta);
+    item.addEventListener("click", () => {
+      refs.codeInput.value = sample.code;
+      refs.languageSelect.value = sample.language;
+      refs.errorLogInput.value = sample.errorLog || "";
+      syncGutterAndCounter(refs, state);
+      refs.sampleMenu.hidden = true;
+      refs.sampleMenuBtn.setAttribute("aria-expanded", "false");
+      showToast(refs.toastRegion, `Loaded sample: ${sample.title}`);
+    });
+    refs.sampleMenu.appendChild(item);
+  }
+}
 
-  const setMode = (nextMode) => {
-    state.mode = nextMode;
-    for (const tab of refs.modeTabs) {
-      const active = tab.dataset.mode === nextMode;
-      tab.setAttribute("aria-checked", active ? "true" : "false");
-      tab.tabIndex = active ? 0 : -1;
-    }
-    for (const chip of refs.lifecycleChips) {
-      if (chip.dataset.lifecycleMode === nextMode) chip.setAttribute("aria-current", "true");
-      else chip.removeAttribute("aria-current");
-    }
-    refs.modeDescription.textContent = state.modeDescriptions[nextMode] || "";
-    refs.errorLogWrap.hidden = nextMode !== "debug";
-    refs.codeInput.placeholder =
-      nextMode === "diff"
-        ? "Paste a unified git diff (diff --git a/... b/...) or drop a .diff/.patch file…"
-        : "Paste source code, a snippet, or drop a file here…";
-    renderSampleMenu();
-  };
+function applyModeSelection(refs, state, nextMode) {
+  state.mode = nextMode;
+  for (const tab of refs.modeTabs) {
+    const active = tab.dataset.mode === nextMode;
+    tab.setAttribute("aria-checked", active ? "true" : "false");
+    tab.tabIndex = active ? 0 : -1;
+  }
+  for (const chip of refs.lifecycleChips) {
+    if (chip.dataset.lifecycleMode === nextMode) chip.setAttribute("aria-current", "true");
+    else chip.removeAttribute("aria-current");
+  }
+  refs.modeDescription.textContent = state.modeDescriptions[nextMode] || "";
+  refs.errorLogWrap.hidden = nextMode !== "debug";
+  refs.codeInput.placeholder =
+    nextMode === "diff"
+      ? "Paste a unified git diff (diff --git a/... b/...) or drop a .diff/.patch file…"
+      : "Paste source code, a snippet, or drop a file here…";
+  renderSampleMenu(refs, state);
+}
 
+function bindModeControls(refs, state) {
   refs.modeTabs.forEach((tab, idx) => {
-    tab.addEventListener("click", () => setMode(tab.dataset.mode));
+    tab.addEventListener("click", () => applyModeSelection(refs, state, tab.dataset.mode));
     tab.addEventListener("keydown", (event) => {
       let nextIdx = null;
       if (event.key === "ArrowRight" || event.key === "ArrowDown") {
@@ -202,18 +199,17 @@ function init() {
       } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
         nextIdx = (idx - 1 + refs.modeTabs.length) % refs.modeTabs.length;
       }
-      if (nextIdx !== null) {
-        event.preventDefault();
-        const nextTab = refs.modeTabs[nextIdx];
-        setMode(nextTab.dataset.mode);
-        nextTab.focus();
-      }
+      if (nextIdx === null) return;
+      event.preventDefault();
+      const nextTab = refs.modeTabs[nextIdx];
+      applyModeSelection(refs, state, nextTab.dataset.mode);
+      nextTab.focus();
     });
   });
 
   refs.lifecycleChips.forEach((chip) => {
     chip.addEventListener("click", () => {
-      setMode(chip.dataset.lifecycleMode);
+      applyModeSelection(refs, state, chip.dataset.lifecycleMode);
       refs.codeInput.focus();
     });
   });
@@ -234,35 +230,42 @@ function init() {
       refs.sampleMenuBtn.setAttribute("aria-expanded", "false");
     }
   });
+}
 
-  const loadUploadedFile = async (file) => {
-    if (!file) return;
-    if (file.size > 150_000) {
-      showToast("File is too large; maximum code size is 20,000 characters.");
-      return;
-    }
-    const text = await file.text();
-    if (text.includes("\u0000")) {
-      showToast("Binary files are not supported.");
-      return;
-    }
-    if (text.length > state.maxCodeChars) {
-      showToast(`File exceeds ${state.maxCodeChars.toLocaleString()} characters.`);
-      return;
-    }
-    refs.codeInput.value = text;
-    if (file.name.endsWith(".diff") || file.name.endsWith(".patch")) {
-      setMode("diff");
-      refs.languageSelect.value = "diff";
-    }
-    syncGutterAndCounter();
-    showToast(`Loaded ${file.name}`);
-  };
+async function handleUploadedFile(refs, state, file) {
+  if (!file) return;
+  if (file.size > MAX_UPLOAD_BYTES) {
+    showToast(refs.toastRegion, "File is too large; maximum code size is 20,000 characters.");
+    return;
+  }
+  const text = await file.text();
+  if (text.includes("\u0000")) {
+    showToast(refs.toastRegion, "Binary files are not supported.");
+    return;
+  }
+  if (text.length > state.maxCodeChars) {
+    showToast(refs.toastRegion, `File exceeds ${state.maxCodeChars.toLocaleString()} characters.`);
+    return;
+  }
+  refs.codeInput.value = text;
+  if (file.name.endsWith(".diff") || file.name.endsWith(".patch")) {
+    applyModeSelection(refs, state, "diff");
+    refs.languageSelect.value = "diff";
+  }
+  syncGutterAndCounter(refs, state);
+  showToast(refs.toastRegion, `Loaded ${file.name}`);
+}
+
+function bindEditorAndUpload(refs, state, setViewState) {
+  refs.codeInput.addEventListener("scroll", () => {
+    refs.gutter.scrollTop = refs.codeInput.scrollTop;
+  });
+  refs.codeInput.addEventListener("input", () => syncGutterAndCounter(refs, state));
 
   refs.uploadFileBtn.addEventListener("click", () => refs.fileUploadInput.click());
   refs.fileUploadInput.addEventListener("change", () => {
     const file = refs.fileUploadInput.files && refs.fileUploadInput.files[0];
-    loadUploadedFile(file);
+    handleUploadedFile(refs, state, file);
     refs.fileUploadInput.value = "";
   });
 
@@ -282,18 +285,15 @@ function init() {
   });
   refs.dropzone.addEventListener("drop", (event) => {
     const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
-    if (file) loadUploadedFile(file);
+    if (file) handleUploadedFile(refs, state, file);
   });
 
   refs.clearBtn.addEventListener("click", () => {
     refs.codeInput.value = "";
     refs.errorLogInput.value = "";
     refs.languageSelect.value = "auto";
-    refs.emptyState.hidden = false;
-    refs.loadingState.hidden = true;
-    refs.errorState.hidden = true;
-    refs.resultsOutput.hidden = true;
-    syncGutterAndCounter();
+    setViewState("empty");
+    syncGutterAndCounter(refs, state);
     refs.codeInput.focus();
   });
 
@@ -301,50 +301,17 @@ function init() {
     state.useAi = !state.useAi;
     refs.useAiSwitch.setAttribute("aria-checked", state.useAi ? "true" : "false");
   });
+}
 
-  const setViewState = (view) => {
-    refs.emptyState.hidden = view !== "empty";
-    refs.loadingState.hidden = view !== "loading";
-    refs.errorState.hidden = view !== "error";
-    refs.resultsOutput.hidden = view !== "results";
+function buildResultHandlers(refs, retryWithAi) {
+  return {
+    onCopy: (text, label) => copyTextWithToast(refs.toastRegion, text, label),
+    onDownload: (filename, content, mime) => downloadFileWithToast(refs.toastRegion, filename, content, mime),
+    onRetryWithAi: retryWithAi,
   };
+}
 
-  const stopStepper = () => {
-    window.clearInterval(state.stepperTimer);
-    state.stepperTimer = null;
-  };
-
-  const startStepper = () => {
-    stopStepper();
-    let activeStep = 0;
-    const applyStep = (stepIdx) => {
-      refs.pipelineSteps.forEach((elNode, idx) => {
-        if (idx < stepIdx) elNode.dataset.state = "done";
-        else if (idx === stepIdx) elNode.dataset.state = "active";
-        else elNode.dataset.state = "pending";
-      });
-      refs.loadingStatusText.textContent = PIPELINE_MESSAGES[stepIdx] || PIPELINE_MESSAGES[0];
-    };
-    applyStep(0);
-    state.stepperTimer = window.setInterval(() => {
-      activeStep = Math.min(activeStep + 1, PIPELINE_MESSAGES.length - 1);
-      applyStep(activeStep);
-    }, 850);
-  };
-
-  const setBusy = (busy) => {
-    refs.analyzeBtn.disabled = busy;
-    refs.analyzeBtn.setAttribute("aria-busy", busy ? "true" : "false");
-    refs.analyzeBtn.firstElementChild.textContent = busy ? "Analyzing…" : "Analyze";
-    refs.cancelBtn.hidden = !busy;
-  };
-
-  const retryWithAi = () => {
-    state.useAi = true;
-    refs.useAiSwitch.setAttribute("aria-checked", "true");
-    runAnalysis();
-  };
-
+function createHistoryControls(refs, state, setViewState, retryWithAi) {
   const renderHistoryDrawer = () => {
     const historyState = loadHistory();
     refs.historyNote.hidden = historyState.available;
@@ -367,16 +334,12 @@ function init() {
       sub.textContent = `${new Date(item.savedAt).toLocaleString()} · ${item.id.slice(0, 8)}`;
       btn.append(top, sub);
       btn.addEventListener("click", () => {
-        setMode(item.mode);
+        applyModeSelection(refs, state, item.mode);
         refs.codeInput.value = item.code;
         refs.languageSelect.value = item.language || "auto";
         refs.errorLogInput.value = item.errorLog || "";
-        syncGutterAndCounter();
-        renderResults(refs.resultsOutput, item.response, item.code, {
-          onCopy: copyText,
-          onDownload: downloadFile,
-          onRetryWithAi: retryWithAi,
-        });
+        syncGutterAndCounter(refs, state);
+        renderResults(refs.resultsOutput, item.response, item.code, buildResultHandlers(refs, retryWithAi));
         setViewState("results");
         closeHistory();
       });
@@ -393,9 +356,7 @@ function init() {
 
   const closeHistory = () => {
     refs.historyBackdrop.hidden = true;
-    if (state.lastFocusedBeforeModal instanceof HTMLElement) {
-      state.lastFocusedBeforeModal.focus();
-    }
+    if (state.lastFocusedBeforeModal instanceof HTMLElement) state.lastFocusedBeforeModal.focus();
   };
 
   refs.historyOpenBtn.addEventListener("click", openHistory);
@@ -406,9 +367,13 @@ function init() {
   refs.historyClearBtn.addEventListener("click", () => {
     clearHistoryEntries();
     renderHistoryDrawer();
-    showToast("Cleared analysis history");
+    showToast(refs.toastRegion, "Cleared analysis history");
   });
 
+  return { closeHistory };
+}
+
+function createShortcutsControls(refs, state) {
   const openShortcuts = () => {
     state.lastFocusedBeforeModal = document.activeElement;
     if (typeof refs.shortcutsDialog.showModal === "function") refs.shortcutsDialog.showModal();
@@ -422,9 +387,7 @@ function init() {
     } else {
       refs.shortcutsDialog.removeAttribute("open");
     }
-    if (state.lastFocusedBeforeModal instanceof HTMLElement) {
-      state.lastFocusedBeforeModal.focus();
-    }
+    if (state.lastFocusedBeforeModal instanceof HTMLElement) state.lastFocusedBeforeModal.focus();
   };
 
   refs.shortcutsOpenBtn.addEventListener("click", openShortcuts);
@@ -434,22 +397,59 @@ function init() {
     closeShortcuts();
   });
 
+  return { openShortcuts, closeShortcuts };
+}
+
+function createAnalysisRunner(refs, state, setViewState) {
+  const stopStepper = () => {
+    window.clearInterval(state.stepperTimer);
+    state.stepperTimer = null;
+  };
+
+  const startStepper = () => {
+    stopStepper();
+    let activeStep = 0;
+    const applyStep = (stepIdx) => {
+      refs.pipelineSteps.forEach((elNode, idx) => {
+        elNode.dataset.state = idx < stepIdx ? "done" : idx === stepIdx ? "active" : "pending";
+      });
+      refs.loadingStatusText.textContent = PIPELINE_MESSAGES[stepIdx] || PIPELINE_MESSAGES[0];
+    };
+    applyStep(0);
+    state.stepperTimer = window.setInterval(() => {
+      activeStep = Math.min(activeStep + 1, PIPELINE_MESSAGES.length - 1);
+      applyStep(activeStep);
+    }, STEPPER_TICK_MS);
+  };
+
+  const setBusy = (busy) => {
+    refs.analyzeBtn.disabled = busy;
+    refs.analyzeBtn.setAttribute("aria-busy", busy ? "true" : "false");
+    refs.analyzeBtn.firstElementChild.textContent = busy ? "Analyzing…" : "Analyze";
+    refs.cancelBtn.hidden = !busy;
+  };
+
+  const retryWithAi = () => {
+    state.useAi = true;
+    refs.useAiSwitch.setAttribute("aria-checked", "true");
+    runAnalysis();
+  };
+
   async function runAnalysis() {
     if (state.inFlightController) return;
-
     const code = refs.codeInput.value.trim();
     const errorLog = refs.errorLogInput.value.trim();
     if (!code) {
-      showToast("Enter or load source code before analyzing.");
+      showToast(refs.toastRegion, "Enter or load source code before analyzing.");
       refs.codeInput.focus();
       return;
     }
     if (code.length > state.maxCodeChars) {
-      showToast(`Code exceeds ${state.maxCodeChars.toLocaleString()} characters.`);
+      showToast(refs.toastRegion, `Code exceeds ${state.maxCodeChars.toLocaleString()} characters.`);
       return;
     }
     if (state.mode === "debug" && !errorLog) {
-      showToast("Debug mode requires an error log or stack trace.");
+      showToast(refs.toastRegion, "Debug mode requires an error log or stack trace.");
       refs.errorLogInput.focus();
       return;
     }
@@ -457,7 +457,6 @@ function init() {
     const requestSeq = ++state.activeRequestSeq;
     const controller = new AbortController();
     state.inFlightController = controller;
-
     setBusy(true);
     setViewState("loading");
     startStepper();
@@ -473,21 +472,10 @@ function init() {
         },
         { signal: controller.signal }
       );
-
       if (requestSeq !== state.activeRequestSeq) return;
-      renderResults(refs.resultsOutput, result, code, {
-        onCopy: copyText,
-        onDownload: downloadFile,
-        onRetryWithAi: retryWithAi,
-      });
+      renderResults(refs.resultsOutput, result, code, buildResultHandlers(refs, retryWithAi));
       setViewState("results");
-      saveHistoryEntry({
-        code,
-        language: refs.languageSelect.value || "auto",
-        errorLog,
-        response: result,
-      });
-
+      saveHistoryEntry({ code, language: refs.languageSelect.value || "auto", errorLog, response: result });
       const heading = document.getElementById("results-heading");
       if (heading) heading.focus();
     } catch (err) {
@@ -495,7 +483,7 @@ function init() {
       const mapped = mapErrorToDisplay(err);
       if (err && err.kind === "aborted") {
         setViewState("empty");
-        showToast("Analysis canceled");
+        showToast(refs.toastRegion, "Analysis canceled");
       } else {
         refs.errorTitle.textContent = mapped.title;
         refs.errorMessage.textContent = mapped.message;
@@ -511,43 +499,19 @@ function init() {
     }
   }
 
-  refs.analyzeBtn.addEventListener("click", runAnalysis);
-  refs.retryBtn.addEventListener("click", runAnalysis);
-  refs.cancelBtn.addEventListener("click", () => {
-    if (state.inFlightController) state.inFlightController.abort();
-  });
+  return { runAnalysis, retryWithAi };
+}
 
-  const runDemo = async () => {
-    if (!state.samplesByMode.security) state.samplesByMode = await loadSamples();
-    setMode("security");
-    const sample = (state.samplesByMode.security || [])[0];
-    if (!sample) {
-      showToast("Sample failed to load");
-      return;
-    }
-    refs.codeInput.value = sample.code;
-    refs.languageSelect.value = sample.language;
-    refs.errorLogInput.value = "";
-    syncGutterAndCounter();
-    runAnalysis();
-  };
-
-  refs.heroDemoBtn.addEventListener("click", runDemo);
-  refs.emptyDemoBtn.addEventListener("click", runDemo);
-  refs.heroPasteBtn.addEventListener("click", () => refs.codeInput.focus());
-  refs.copyCiBtn.addEventListener("click", () =>
-    copyText(refs.ciCliSnippet.textContent || "", "CI command")
-  );
-
+function bindKeyboardShortcuts(refs, state, actions) {
   document.addEventListener("keydown", (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
       event.preventDefault();
-      runAnalysis();
+      actions.runAnalysis();
       return;
     }
     if (event.key === "Escape") {
-      if (!refs.historyBackdrop.hidden) closeHistory();
-      else if (refs.shortcutsDialog.open) closeShortcuts();
+      if (!refs.historyBackdrop.hidden) actions.closeHistory();
+      else if (refs.shortcutsDialog.open) actions.closeShortcuts();
       else if (!refs.sampleMenu.hidden) {
         refs.sampleMenu.hidden = true;
         refs.sampleMenuBtn.setAttribute("aria-expanded", "false");
@@ -556,37 +520,33 @@ function init() {
       }
       return;
     }
-
     const activeTag = document.activeElement ? document.activeElement.tagName : "";
     if (activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT") return;
-
     if (event.key === "?" || (event.key === "/" && event.shiftKey)) {
       event.preventDefault();
-      openShortcuts();
+      actions.openShortcuts();
     } else if (event.key === "/" && !event.shiftKey) {
       event.preventDefault();
       refs.codeInput.focus();
     }
   });
+}
 
-  setMode("review");
-  syncGutterAndCounter();
-
+function loadStartupData(refs, state) {
   loadSamples().then((samples) => {
     state.samplesByMode = samples;
-    renderSampleMenu();
+    renderSampleMenu(refs, state);
   });
-
   fetchMeta()
     .then((meta) => {
       if (meta.version) refs.footerVersion.textContent = `v${meta.version}`;
       if (meta.limits && meta.limits.max_code_chars) {
         state.maxCodeChars = meta.limits.max_code_chars;
-        syncGutterAndCounter();
+        syncGutterAndCounter(refs, state);
       }
       if (Array.isArray(meta.modes)) {
-        for (const m of meta.modes) state.modeDescriptions[m.id] = m.description;
-        setMode(state.mode);
+        for (const item of meta.modes) state.modeDescriptions[item.id] = item.description;
+        applyModeSelection(refs, state, state.mode);
       }
       const available = Boolean(meta.ai_available);
       refs.aiStatusPill.dataset.available = available ? "true" : "false";
@@ -596,6 +556,62 @@ function init() {
       refs.aiStatusPill.dataset.available = "false";
       refs.aiStatusText.textContent = "AI status unavailable";
     });
+}
+
+function init() {
+  const refs = collectDomRefs();
+  const state = createInitialState();
+  initTheme(refs.themeButtons);
+  if (/Mac|iPhone|iPad/.test(navigator.platform || "")) {
+    refs.shortcutHint.textContent = "Cmd+Enter";
+  }
+
+  const setViewState = (view) => {
+    refs.emptyState.hidden = view !== "empty";
+    refs.loadingState.hidden = view !== "loading";
+    refs.errorState.hidden = view !== "error";
+    refs.resultsOutput.hidden = view !== "results";
+  };
+
+  const { runAnalysis, retryWithAi } = createAnalysisRunner(refs, state, setViewState);
+  const { closeHistory } = createHistoryControls(refs, state, setViewState, retryWithAi);
+  const { openShortcuts, closeShortcuts } = createShortcutsControls(refs, state);
+
+  bindModeControls(refs, state);
+  bindEditorAndUpload(refs, state, setViewState);
+  bindKeyboardShortcuts(refs, state, { runAnalysis, closeHistory, openShortcuts, closeShortcuts });
+
+  refs.analyzeBtn.addEventListener("click", runAnalysis);
+  refs.retryBtn.addEventListener("click", runAnalysis);
+  refs.cancelBtn.addEventListener("click", () => {
+    if (state.inFlightController) state.inFlightController.abort();
+  });
+
+  const runDemo = async () => {
+    if (!state.samplesByMode.security) state.samplesByMode = await loadSamples();
+    applyModeSelection(refs, state, "security");
+    const sample = (state.samplesByMode.security || [])[0];
+    if (!sample) {
+      showToast(refs.toastRegion, "Sample failed to load");
+      return;
+    }
+    refs.codeInput.value = sample.code;
+    refs.languageSelect.value = sample.language;
+    refs.errorLogInput.value = "";
+    syncGutterAndCounter(refs, state);
+    runAnalysis();
+  };
+
+  refs.heroDemoBtn.addEventListener("click", runDemo);
+  refs.emptyDemoBtn.addEventListener("click", runDemo);
+  refs.heroPasteBtn.addEventListener("click", () => refs.codeInput.focus());
+  refs.copyCiBtn.addEventListener("click", () =>
+    copyTextWithToast(refs.toastRegion, refs.ciCliSnippet.textContent || "", "CI command")
+  );
+
+  applyModeSelection(refs, state, "review");
+  syncGutterAndCounter(refs, state);
+  loadStartupData(refs, state);
 }
 
 init();

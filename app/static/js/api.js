@@ -18,6 +18,63 @@ export class ApiError extends Error {
   }
 }
 
+const KIND_ERROR_MESSAGES = {
+  aborted: {
+    title: "Analysis canceled",
+    message: "The request was canceled before completion.",
+  },
+  timeout: {
+    title: "Request timed out",
+    message: "The analysis exceeded the 60-second client timeout. Try a smaller snippet or static mode.",
+  },
+  offline: {
+    title: "Unable to reach server",
+    message: "Network connection failed or the DevCopilot server is offline.",
+  },
+};
+
+const STATUS_ERROR_META = {
+  429: {
+    title: "Rate limit reached (429)",
+    fallback: "Too many requests in the past minute. Please wait briefly and retry.",
+  },
+  413: {
+    title: "Payload too large (413)",
+    fallback: "Your submission exceeds the 100 KB server limit.",
+  },
+  422: {
+    title: "Validation error (422)",
+    fallback: "Please check your code, language, or error log input.",
+  },
+};
+
+function mapApiErrorInstance(err) {
+  const kindEntry = KIND_ERROR_MESSAGES[err.kind];
+  if (kindEntry) {
+    return { ...kindEntry, requestId: err.requestId };
+  }
+  const statusEntry = STATUS_ERROR_META[err.status];
+  if (statusEntry) {
+    return {
+      title: statusEntry.title,
+      message: err.message || statusEntry.fallback,
+      requestId: err.requestId,
+    };
+  }
+  if (err.status >= 500) {
+    return {
+      title: `Server error (${err.status})`,
+      message: err.message || "The server encountered an unexpected error.",
+      requestId: err.requestId,
+    };
+  }
+  return {
+    title: "Request failed",
+    message: err.message || "Unexpected error during analysis.",
+    requestId: err.requestId,
+  };
+}
+
 /**
  * Map HTTP status codes and network failures to user-friendly error text.
  * @param {unknown} err
@@ -25,60 +82,7 @@ export class ApiError extends Error {
  */
 export function mapErrorToDisplay(err) {
   if (err instanceof ApiError) {
-    if (err.kind === "aborted") {
-      return {
-        title: "Analysis canceled",
-        message: "The request was canceled before completion.",
-        requestId: err.requestId,
-      };
-    }
-    if (err.kind === "timeout") {
-      return {
-        title: "Request timed out",
-        message: "The analysis exceeded the 60-second client timeout. Try a smaller snippet or static mode.",
-        requestId: err.requestId,
-      };
-    }
-    if (err.kind === "offline") {
-      return {
-        title: "Unable to reach server",
-        message: "Network connection failed or the DevCopilot server is offline.",
-        requestId: err.requestId,
-      };
-    }
-    if (err.status === 429) {
-      return {
-        title: "Rate limit reached (429)",
-        message: err.message || "Too many requests in the past minute. Please wait briefly and retry.",
-        requestId: err.requestId,
-      };
-    }
-    if (err.status === 413) {
-      return {
-        title: "Payload too large (413)",
-        message: err.message || "Your submission exceeds the 100 KB server limit.",
-        requestId: err.requestId,
-      };
-    }
-    if (err.status === 422) {
-      return {
-        title: "Validation error (422)",
-        message: err.message || "Please check your code, language, or error log input.",
-        requestId: err.requestId,
-      };
-    }
-    if (err.status >= 500) {
-      return {
-        title: `Server error (${err.status})`,
-        message: err.message || "The server encountered an unexpected error.",
-        requestId: err.requestId,
-      };
-    }
-    return {
-      title: "Request failed",
-      message: err.message || "Unexpected error during analysis.",
-      requestId: err.requestId,
-    };
+    return mapApiErrorInstance(err);
   }
   return {
     title: "Unexpected error",
@@ -97,6 +101,39 @@ export async function fetchMeta() {
     throw new ApiError("Failed to load API metadata.", { status: response.status });
   }
   return response.json();
+}
+
+async function parseJsonSafe(response) {
+  try {
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+function throwForHttpError(response, data) {
+  const retryAfter = response.headers.get("retry-after");
+  let msg = data && typeof data.error === "string" ? data.error : `HTTP ${response.status}`;
+  if (response.status === 429 && retryAfter) {
+    msg = `${msg} Retry after ${retryAfter}s.`;
+  }
+  throw new ApiError(msg, {
+    status: response.status,
+    requestId: (data && data.request_id) || response.headers.get("x-request-id"),
+    kind: "http",
+  });
+}
+
+function normalizeCatchError(err, userCanceled, timedOut) {
+  if (err instanceof ApiError) {
+    return err;
+  }
+  if (err && err.name === "AbortError") {
+    if (userCanceled) return new ApiError("Analysis canceled.", { kind: "aborted" });
+    if (timedOut) return new ApiError("Request timed out after 60s.", { kind: "timeout" });
+    return new ApiError("Analysis aborted.", { kind: "aborted" });
+  }
+  return new ApiError("Network error while contacting DevCopilot.", { kind: "offline" });
 }
 
 /**
@@ -134,43 +171,13 @@ export async function analyzeCode(payload, options = {}) {
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
-
-    const headerRequestId = response.headers.get("x-request-id");
-    let data = null;
-    try {
-      data = await response.json();
-    } catch {
-      data = null;
-    }
-
+    const data = await parseJsonSafe(response);
     if (!response.ok) {
-      const retryAfter = response.headers.get("retry-after");
-      let msg = data && typeof data.error === "string" ? data.error : `HTTP ${response.status}`;
-      if (response.status === 429 && retryAfter) {
-        msg = `${msg} Retry after ${retryAfter}s.`;
-      }
-      throw new ApiError(msg, {
-        status: response.status,
-        requestId: (data && data.request_id) || headerRequestId,
-        kind: "http",
-      });
+      throwForHttpError(response, data);
     }
-
     return data;
   } catch (err) {
-    if (err instanceof ApiError) {
-      throw err;
-    }
-    if (err && err.name === "AbortError") {
-      if (userCanceled) {
-        throw new ApiError("Analysis canceled.", { kind: "aborted" });
-      }
-      if (timedOut) {
-        throw new ApiError("Request timed out after 60s.", { kind: "timeout" });
-      }
-      throw new ApiError("Analysis aborted.", { kind: "aborted" });
-    }
-    throw new ApiError("Network error while contacting DevCopilot.", { kind: "offline" });
+    throw normalizeCatchError(err, userCanceled, timedOut);
   } finally {
     window.clearTimeout(timer);
     if (options.signal) {

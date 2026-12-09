@@ -117,8 +117,8 @@ a:hover {
 
 @media print {
   body {
-    background: #ffffff !important;
-    color: #14162b !important;
+    background: var(--print-bg) !important;
+    color: var(--print-text) !important;
   }
 
   .topbar,
@@ -139,7 +139,7 @@ a:hover {
 
   .card {
     box-shadow: none !important;
-    border: 1px solid #d9dce9 !important;
+    border: 1px solid var(--print-border) !important;
     break-inside: avoid;
   }
 }
