@@ -176,3 +176,17 @@ def test_favicon_exists_valid_xml_under_limit_and_linked() -> None:
     html_text = index_path.read_text(encoding="utf-8")
     assert 'href="/favicon.svg"' in html_text
     assert 'type="image/svg+xml"' in html_text
+
+
+def test_css_has_no_keyframes_or_animations_and_static_files_under_60kb() -> None:
+    _require_frontend()
+    css_files = list((_STATIC_DIR / "css").glob("*.css"))
+    assert css_files
+    for css_file in css_files:
+        text = css_file.read_text(encoding="utf-8")
+        assert "@keyframes" not in text, f"@keyframes found in {css_file.name}"
+        assert not re.search(r"\banimation\s*:", text), f"animation: found in {css_file.name}"
+
+    for asset in _STATIC_DIR.rglob("*"):
+        if asset.is_file():
+            assert asset.stat().st_size <= 60 * 1024, f"{asset.name} exceeds 60 KB"

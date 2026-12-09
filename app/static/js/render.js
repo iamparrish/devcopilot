@@ -5,7 +5,6 @@
 import { computeLineDiff } from "./diff.js";
 import { buildJsonReport, buildMarkdownReport } from "./export.js";
 import { tokenizeLine } from "./highlight.js";
-import { countUp, prefersReducedMotion } from "./motion.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -83,17 +82,10 @@ export function summarizeIssueCounts(issues) {
     ai: 0,
   };
   for (const issue of issues) {
-    if (issue.severity in counts) {
-      counts[issue.severity] += 1;
-    }
-    if (issue.severity === "critical" || issue.severity === "high") {
-      counts.critHigh += 1;
-    }
-    if (issue.source === "scanner") {
-      counts.scanner += 1;
-    } else if (issue.source === "ai") {
-      counts.ai += 1;
-    }
+    if (issue.severity in counts) counts[issue.severity] += 1;
+    if (issue.severity === "critical" || issue.severity === "high") counts.critHigh += 1;
+    if (issue.source === "scanner") counts.scanner += 1;
+    else if (issue.source === "ai") counts.ai += 1;
   }
   return counts;
 }
@@ -131,17 +123,6 @@ function el(tag, className, text) {
   return node;
 }
 
-function withCopyFeedback(btn, getText, label, onCopy) {
-  const defaultLabel = btn.textContent || "Copy";
-  btn.addEventListener("click", () => {
-    onCopy(getText(), label);
-    btn.textContent = "✓ Copied";
-    window.setTimeout(() => {
-      btn.textContent = defaultLabel;
-    }, 1500);
-  });
-}
-
 function createSvgIcon(kind) {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("width", "16");
@@ -155,7 +136,6 @@ function createSvgIcon(kind) {
   svg.setAttribute("aria-hidden", "true");
 
   const path = document.createElementNS(SVG_NS, "path");
-  path.setAttribute("class", "verdict-icon-path");
   if (kind === "check") {
     path.setAttribute("d", "M20 6L9 17l-5-5");
   } else if (kind === "warning") {
@@ -203,28 +183,15 @@ function createScoreRing(score, isStaticOnly = false) {
   arc.setAttribute("cx", "64");
   arc.setAttribute("cy", "64");
   arc.setAttribute("r", "54");
-
-  const reduced = prefersReducedMotion();
-  if (isStaticOnly) {
-    arc.style.setProperty("--score-pct", "0");
-  } else if (reduced) {
-    arc.style.setProperty("--score-pct", String(score));
-  } else {
-    arc.style.setProperty("--score-pct", "0");
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => arc.style.setProperty("--score-pct", String(score)));
-    });
-  }
+  arc.style.setProperty("--score-pct", isStaticOnly ? "0" : String(score));
 
   svg.append(track, arc);
 
   const center = el("div", "score-ring-center");
-  const numNode = el("span", "score-ring-num", isStaticOnly ? "—" : score);
-  if (!isStaticOnly) {
-    countUp(numNode, score, 900);
-  }
-  center.append(numNode, el("span", "score-ring-band", isStaticOnly ? "Static scan only" : band));
-
+  center.append(
+    el("span", "score-ring-num", isStaticOnly ? "—" : score),
+    el("span", "score-ring-band", isStaticOnly ? "Static scan only" : band)
+  );
   wrap.append(svg, center);
   return wrap;
 }
@@ -233,7 +200,6 @@ function createProgressBarRow(label, value, isStaticOnly = false) {
   const isUnverifiedHundred = isStaticOnly && value === 100;
   const band = isUnverifiedHundred ? "neutral" : getScoreBand(value);
   const row = el("div", "score-bar-row");
-  const labelNode = el("span", "score-bar-label", label);
 
   const track = el("div", "progress-track");
   track.setAttribute("role", "progressbar");
@@ -244,19 +210,14 @@ function createProgressBarRow(label, value, isStaticOnly = false) {
 
   const fill = el("div", "progress-fill");
   fill.setAttribute("data-band", band);
-  const targetScale = isUnverifiedHundred ? "0" : String(Math.max(0, Math.min(1, value / 100)));
-  if (prefersReducedMotion() || isUnverifiedHundred) {
-    fill.style.setProperty("--bar-scale", targetScale);
-  } else {
-    fill.style.setProperty("--bar-scale", "0");
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => fill.style.setProperty("--bar-scale", targetScale));
-    });
-  }
+  fill.style.setProperty("--bar-pct", isUnverifiedHundred ? "0%" : `${value}%`);
   track.appendChild(fill);
 
-  const valNode = el("span", "score-bar-val", isUnverifiedHundred ? "—" : value);
-  row.append(labelNode, track, valNode);
+  row.append(
+    el("span", "score-bar-label", label),
+    track,
+    el("span", "score-bar-val", isUnverifiedHundred ? "—" : value)
+  );
   return row;
 }
 
@@ -274,18 +235,17 @@ export function renderResults(container, result, sourceCode, handlers) {
   const isStaticOnly = result.engine === "static-only";
 
   if (isStaticOnly) {
-    const reasonText = formatNoticeReason(result.ai_notice);
-    const banner = el("div", "ai-notice-banner animate-enter");
+    const banner = el("div", "ai-notice-banner");
     banner.setAttribute("role", "status");
     banner.appendChild(
       el(
         "span",
         null,
-        `AI review did not run (${reasonText}). Results below come from pattern matching only and miss logic bugs. Fix the AI setup or retry.`
+        `AI review did not run (${formatNoticeReason(result.ai_notice)}). Results below come from pattern matching only and miss logic bugs. Fix the AI setup or retry.`
       )
     );
     if (typeof handlers.onRetryWithAi === "function") {
-      const retryAiBtn = el("button", "btn btn-sm btn-primary btn-shine", "Retry with AI");
+      const retryAiBtn = el("button", "btn btn-sm btn-primary", "Retry with AI");
       retryAiBtn.type = "button";
       retryAiBtn.addEventListener("click", handlers.onRetryWithAi);
       banner.appendChild(retryAiBtn);
@@ -293,44 +253,42 @@ export function renderResults(container, result, sourceCode, handlers) {
     container.appendChild(banner);
   }
 
-  // 1. Header card
-  const headerCard = el("article", "card card-accent-top result-header animate-enter");
+  const headerCard = el("article", "card result-header");
   const headerRow = el("div", "result-meta-row");
   const titleHeading = el("h2", null, "Analysis Report");
   titleHeading.id = "results-heading";
   titleHeading.tabIndex = -1;
 
   const badgeRow = el("div", "meta-badges");
-  const engineBadge = el(
-    "span",
-    `badge ${isStaticOnly ? "badge-static" : "badge-hybrid"}`,
-    isStaticOnly ? "Static only" : "Hybrid AI"
-  );
   badgeRow.append(
-    engineBadge,
+    el(
+      "span",
+      `badge ${isStaticOnly ? "badge-static" : "badge-hybrid"}`,
+      isStaticOnly ? "Static only" : "Hybrid AI"
+    ),
     el("span", "badge", `Mode: ${result.mode}`),
-    el("span", "badge", `Lang: ${result.detected_language}`)
+    el("span", "badge", `Lang: ${result.detected_language}`),
+    el(
+      "span",
+      "badge",
+      result.timings_ms.ai !== null && result.timings_ms.ai !== undefined
+        ? `Scanner ${result.timings_ms.scanner}ms · AI ${result.timings_ms.ai}ms`
+        : `Scanner ${result.timings_ms.scanner}ms`
+    )
   );
-
-  const timingsText =
-    result.timings_ms.ai !== null && result.timings_ms.ai !== undefined
-      ? `Scanner ${result.timings_ms.scanner}ms · AI ${result.timings_ms.ai}ms`
-      : `Scanner ${result.timings_ms.scanner}ms`;
-  badgeRow.appendChild(el("span", "badge", timingsText));
 
   const reqWrap = el("div", "toolbar-group");
   reqWrap.appendChild(el("span", "mode-description", `ID: ${result.request_id}`));
   const copyReqBtn = el("button", "btn btn-sm", "Copy ID");
   copyReqBtn.type = "button";
-  withCopyFeedback(copyReqBtn, () => result.request_id, "Request ID", handlers.onCopy);
+  copyReqBtn.addEventListener("click", () => handlers.onCopy(result.request_id, "Request ID"));
   reqWrap.appendChild(copyReqBtn);
 
   headerRow.append(titleHeading, reqWrap);
   headerCard.append(headerRow, badgeRow);
   container.appendChild(headerCard);
 
-  // 2. Score panel + summary + Ship Verdict
-  const scoreCard = el("article", "card card-accent-top animate-enter animate-enter-delay-1");
+  const scoreCard = el("article", "card");
   const scoreTopRow = el("div", "card-header-row");
   scoreTopRow.append(
     el("h3", null, isStaticOnly ? "Pattern Scan Summary" : "Quality & Security Scores"),
@@ -344,7 +302,6 @@ export function renderResults(container, result, sourceCode, handlers) {
 
   const scoreGrid = el("div", "score-panel");
   scoreGrid.appendChild(createScoreRing(result.scores.overall, isStaticOnly));
-
   const barsCol = el("div", "score-bars");
   barsCol.append(
     createProgressBarRow("Security", result.scores.security, isStaticOnly),
@@ -353,10 +310,7 @@ export function renderResults(container, result, sourceCode, handlers) {
     createProgressBarRow("Testability", result.scores.testability, isStaticOnly)
   );
   scoreGrid.appendChild(barsCol);
-  scoreCard.appendChild(scoreGrid);
-
-  const summaryPara = el("p", "mode-description", result.summary);
-  scoreCard.appendChild(summaryPara);
+  scoreCard.append(scoreGrid, el("p", "mode-description", result.summary));
 
   const verdictMeta = getVerdictMeta(result.ship_verdict.label);
   const verdictBox = el("div", "verdict-box");
@@ -367,8 +321,7 @@ export function renderResults(container, result, sourceCode, handlers) {
   scoreCard.appendChild(verdictBox);
   container.appendChild(scoreCard);
 
-  // 3. Stat tiles
-  const statsGrid = el("div", "stat-grid animate-enter animate-enter-delay-2");
+  const statsGrid = el("div", "stat-grid");
   for (const tile of buildStatTiles(result)) {
     const tileNode = el("div", "stat-tile");
     tileNode.append(el("div", "stat-label", tile.label), el("div", "stat-value", tile.value));
@@ -376,14 +329,12 @@ export function renderResults(container, result, sourceCode, handlers) {
   }
   container.appendChild(statsGrid);
 
-  // 4 & 5. Filter bar + Issue cards
-  const issuesSection = el("article", "card animate-enter animate-enter-delay-3");
+  const issuesSection = el("article", "card");
   const issuesTop = el("div", "card-header-row");
   issuesTop.appendChild(el("h3", null, `Issues (${counts.total})`));
 
   const filterBar = el("div", "filter-bar");
   const chipGroup = el("div", "filter-chips");
-  const severities = ["all", "critical", "high", "medium", "low", "info"];
   const chipButtons = [];
 
   const categorySelect = el("select", "select-input");
@@ -406,37 +357,22 @@ export function renderResults(container, result, sourceCode, handlers) {
   showAllBtn.type = "button";
 
   const issueList = el("div", "issue-list");
-
-  const codeViewerSection = el("article", "card animate-enter animate-enter-delay-4");
+  const codeViewerSection = el("article", "card");
   codeViewerSection.appendChild(el("h3", null, "Annotated Source Viewer"));
   const codeViewer = el("div", "code-viewer");
-
-  const setHoveredLine = (lineNo, active) => {
-    if (!lineNo) return;
-    const target = codeViewer.querySelector(`[data-line-number="${lineNo}"]`);
-    if (target) target.classList.toggle("is-hovered", active);
-  };
+  let highlightedLine = null;
 
   const jumpToLine = (lineNo) => {
     const target = codeViewer.querySelector(`[data-line-number="${lineNo}"]`);
     if (!target) return;
-    target.scrollIntoView({
-      behavior: prefersReducedMotion() ? "auto" : "smooth",
-      block: "center",
-    });
-    target.classList.remove("is-flashing");
-    void target.offsetWidth;
-    target.classList.add("is-flashing");
+    if (highlightedLine) highlightedLine.classList.remove("is-highlighted");
+    target.classList.add("is-highlighted");
+    highlightedLine = target;
+    target.scrollIntoView({ block: "center" });
   };
 
-  const renderIssueCards = (animateReflow = false) => {
+  const renderIssueCards = () => {
     issueList.replaceChildren();
-    if (animateReflow && !prefersReducedMotion()) {
-      issueList.classList.remove("is-reflowing");
-      void issueList.offsetWidth;
-      issueList.classList.add("is-reflowing");
-    }
-
     const visible = filterIssues(result.issues || [], filterState);
     if (visible.length === 0) {
       issueList.appendChild(el("p", "mode-description", "No issues match the selected filters."));
@@ -445,21 +381,14 @@ export function renderResults(container, result, sourceCode, handlers) {
 
     for (const issue of visible) {
       const details = el("details", "issue-card");
-      if (issue.severity === "critical" || issue.severity === "high") {
-        details.open = true;
-      }
-
-      if (issue.line) {
-        details.addEventListener("mouseenter", () => setHoveredLine(issue.line, true));
-        details.addEventListener("mouseleave", () => setHoveredLine(issue.line, false));
-      }
+      if (issue.severity === "critical" || issue.severity === "high") details.open = true;
 
       const summary = el("summary", "issue-summary");
       const summaryMain = el("div", "issue-summary-main");
       const sevMeta = getSeverityMeta(issue.severity);
       const sevBadge = el("span", "sev-badge");
       sevBadge.setAttribute("data-severity", issue.severity);
-      sevBadge.append(el("span", "sev-symbol", sevMeta.shape), el("span", null, sevMeta.label));
+      sevBadge.append(el("span", null, sevMeta.shape), el("span", null, sevMeta.label));
 
       summaryMain.append(
         sevBadge,
@@ -467,12 +396,11 @@ export function renderResults(container, result, sourceCode, handlers) {
         el("span", "badge", issue.source),
         el("span", "issue-title", issue.title)
       );
+      summary.append(
+        summaryMain,
+        el("span", "mode-description", issue.line ? `Line ${issue.line}` : "File-level")
+      );
 
-      const lineLabel = issue.line ? `Line ${issue.line}` : "File-level";
-      summary.append(summaryMain, el("span", "mode-description", lineLabel));
-
-      const bodyWrap = el("div", "issue-body-wrap");
-      const bodyInner = el("div", "issue-body-inner");
       const body = el("div", "issue-body");
       body.appendChild(el("p", null, issue.explanation));
 
@@ -485,7 +413,7 @@ export function renderResults(container, result, sourceCode, handlers) {
       const actionsRow = el("div", "toolbar-group");
       const copyFixBtn = el("button", "btn btn-sm", "Copy fix");
       copyFixBtn.type = "button";
-      withCopyFeedback(copyFixBtn, () => issue.suggested_fix, "Suggested fix", handlers.onCopy);
+      copyFixBtn.addEventListener("click", () => handlers.onCopy(issue.suggested_fix, "Suggested fix"));
       actionsRow.appendChild(copyFixBtn);
 
       if (issue.line) {
@@ -496,14 +424,12 @@ export function renderResults(container, result, sourceCode, handlers) {
       }
 
       body.appendChild(actionsRow);
-      bodyInner.appendChild(body);
-      bodyWrap.appendChild(bodyInner);
-      details.append(summary, bodyWrap);
+      details.append(summary, body);
       issueList.appendChild(details);
     }
   };
 
-  for (const sev of severities) {
+  for (const sev of ["all", "critical", "high", "medium", "low", "info"]) {
     const count = sev === "all" ? counts.total : counts[sev];
     const label = sev === "all" ? `All (${count})` : `${getSeverityMeta(sev).shape} ${sev} (${count})`;
     const chip = el("button", "filter-chip", label);
@@ -511,10 +437,8 @@ export function renderResults(container, result, sourceCode, handlers) {
     chip.setAttribute("aria-pressed", sev === "all" ? "true" : "false");
     chip.addEventListener("click", () => {
       filterState.severity = sev;
-      for (const b of chipButtons) {
-        b.setAttribute("aria-pressed", b === chip ? "true" : "false");
-      }
-      renderIssueCards(true);
+      for (const b of chipButtons) b.setAttribute("aria-pressed", b === chip ? "true" : "false");
+      renderIssueCards();
     });
     chipButtons.push(chip);
     chipGroup.appendChild(chip);
@@ -522,7 +446,7 @@ export function renderResults(container, result, sourceCode, handlers) {
 
   categorySelect.addEventListener("change", () => {
     filterState.category = categorySelect.value;
-    renderIssueCards(true);
+    renderIssueCards();
   });
 
   showAllBtn.addEventListener("click", () => {
@@ -532,20 +456,17 @@ export function renderResults(container, result, sourceCode, handlers) {
     for (const [idx, b] of chipButtons.entries()) {
       b.setAttribute("aria-pressed", idx === 0 ? "true" : "false");
     }
-    renderIssueCards(true);
+    renderIssueCards();
   });
 
   filterBar.append(chipGroup, categorySelect, showAllBtn);
   issuesSection.append(issuesTop, filterBar, issueList);
-  renderIssueCards(false);
+  renderIssueCards();
   container.appendChild(issuesSection);
 
-  // 6. Annotated source viewer
   const flaggedByLine = new Map();
   for (const issue of result.issues || []) {
-    if (issue.line && !flaggedByLine.has(issue.line)) {
-      flaggedByLine.set(issue.line, issue);
-    }
+    if (issue.line && !flaggedByLine.has(issue.line)) flaggedByLine.set(issue.line, issue);
   }
   const sourceLines = (sourceCode || "").split(/\r?\n/);
   sourceLines.forEach((lineText, idx) => {
@@ -554,43 +475,37 @@ export function renderResults(container, result, sourceCode, handlers) {
     row.dataset.lineNumber = String(lineNo);
 
     const flagged = flaggedByLine.get(lineNo);
-    if (flagged) {
-      row.dataset.flagged = flagged.severity === "critical" ? "critical" : "true";
-    }
+    if (flagged) row.dataset.flagged = flagged.severity === "critical" ? "critical" : "true";
 
-    const numCol = el("span", "code-line-num", lineNo);
     const flagCol = el("span", "code-line-flag");
     if (flagged) {
-      flagCol.appendChild(el("span", null, getSeverityMeta(flagged.severity).shape));
-      flagCol.appendChild(
+      flagCol.append(
+        el("span", null, getSeverityMeta(flagged.severity).shape),
         el("span", "sr-only", ` ${flagged.severity} issue: ${flagged.title}`)
       );
     }
 
     const textCol = el("span", "code-line-text");
     for (const tok of tokenizeLine(lineText, result.detected_language)) {
-      if (tok.type === "plain") {
-        textCol.appendChild(document.createTextNode(tok.text));
-      } else {
-        textCol.appendChild(el("span", `tok-${tok.type}`, tok.text));
-      }
+      textCol.appendChild(
+        tok.type === "plain" ? document.createTextNode(tok.text) : el("span", `tok-${tok.type}`, tok.text)
+      );
     }
 
-    row.append(numCol, flagCol, textCol);
+    row.append(el("span", "code-line-num", lineNo), flagCol, textCol);
     codeViewer.appendChild(row);
   });
   codeViewerSection.appendChild(codeViewer);
   container.appendChild(codeViewerSection);
 
-  // 7. Mode-specific cards
   if (result.root_cause) {
-    const card = el("article", "card animate-enter animate-enter-delay-5");
+    const card = el("article", "card");
     card.append(el("h3", null, "Root Cause Analysis"), el("p", null, result.root_cause));
     container.appendChild(card);
   }
 
   if (result.pr) {
-    const prCard = el("article", "card animate-enter animate-enter-delay-5");
+    const prCard = el("article", "card");
     const prTop = el("div", "card-header-row");
     prTop.append(
       el("h3", null, `PR Review: ${result.pr.title}`),
@@ -609,19 +524,22 @@ export function renderResults(container, result, sourceCode, handlers) {
   }
 
   if (result.unit_tests) {
-    const testsCard = el("article", "card animate-enter animate-enter-delay-5");
+    const testsCard = el("article", "card");
     const top = el("div", "card-header-row");
     top.appendChild(el("h3", null, "Generated Unit Tests"));
     const btns = el("div", "toolbar-group");
+
     const copyTestsBtn = el("button", "btn btn-sm", "Copy tests");
     copyTestsBtn.type = "button";
-    withCopyFeedback(copyTestsBtn, () => result.unit_tests, "Unit tests", handlers.onCopy);
+    copyTestsBtn.addEventListener("click", () => handlers.onCopy(result.unit_tests, "Unit tests"));
+
     const dlTestsBtn = el("button", "btn btn-sm", "Download tests");
     dlTestsBtn.type = "button";
     dlTestsBtn.addEventListener("click", () => {
       const ext = result.detected_language === "javascript" ? "test.mjs" : "test_generated.py";
       handlers.onDownload(ext, result.unit_tests, "text/plain");
     });
+
     btns.append(copyTestsBtn, dlTestsBtn);
     top.appendChild(btns);
 
@@ -634,19 +552,16 @@ export function renderResults(container, result, sourceCode, handlers) {
   }
 
   if (result.untested_scenarios && result.untested_scenarios.length > 0) {
-    const scCard = el("article", "card animate-enter animate-enter-delay-5");
+    const scCard = el("article", "card");
     scCard.appendChild(el("h3", null, "Untested Scenarios Checklist"));
     const ul = el("ul", "checklist");
-    for (const scenario of result.untested_scenarios) {
-      ul.appendChild(el("li", null, scenario));
-    }
+    for (const scenario of result.untested_scenarios) ul.appendChild(el("li", null, scenario));
     scCard.appendChild(ul);
     container.appendChild(scCard);
   }
 
-  // 8. Improved code + LCS Diff toggle
   if (result.improved_code) {
-    const impCard = el("article", "card animate-enter animate-enter-delay-5");
+    const impCard = el("article", "card");
     const top = el("div", "card-header-row");
     top.appendChild(el("h3", null, "Improved Code"));
 
@@ -659,7 +574,7 @@ export function renderResults(container, result, sourceCode, handlers) {
     diffBtn.setAttribute("aria-pressed", "false");
     const copyImpBtn = el("button", "btn btn-sm", "Copy improved code");
     copyImpBtn.type = "button";
-    withCopyFeedback(copyImpBtn, () => result.improved_code, "Improved code", handlers.onCopy);
+    copyImpBtn.addEventListener("click", () => handlers.onCopy(result.improved_code, "Improved code"));
     controls.append(impBtn, diffBtn, copyImpBtn);
     top.appendChild(controls);
 
@@ -672,12 +587,13 @@ export function renderResults(container, result, sourceCode, handlers) {
         viewWrap.appendChild(pre);
         return;
       }
-      const diffOps = computeLineDiff(sourceCode || "", result.improved_code);
-      for (const op of diffOps) {
+      for (const op of computeLineDiff(sourceCode || "", result.improved_code)) {
         const row = el("div", "diff-line");
         row.dataset.diff = op.type;
-        const prefix = op.type === "add" ? "+" : op.type === "del" ? "-" : " ";
-        row.append(el("span", null, prefix), el("span", null, op.text));
+        row.append(
+          el("span", null, op.type === "add" ? "+" : op.type === "del" ? "-" : " "),
+          el("span", null, op.text)
+        );
         viewWrap.appendChild(row);
       }
     };
@@ -698,11 +614,12 @@ export function renderResults(container, result, sourceCode, handlers) {
     container.appendChild(impCard);
   }
 
-  // 9. Report export bar
-  const exportCard = el("article", "card export-bar animate-enter animate-enter-delay-5");
+  const exportCard = el("article", "card export-bar");
   const copyMdBtn = el("button", "btn btn-sm", "Copy report (Markdown)");
   copyMdBtn.type = "button";
-  withCopyFeedback(copyMdBtn, () => buildMarkdownReport(result), "Markdown report", handlers.onCopy);
+  copyMdBtn.addEventListener("click", () =>
+    handlers.onCopy(buildMarkdownReport(result), "Markdown report")
+  );
   const dlMdBtn = el("button", "btn btn-sm", "Download .md");
   dlMdBtn.type = "button";
   dlMdBtn.addEventListener("click", () =>

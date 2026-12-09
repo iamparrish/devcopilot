@@ -4,7 +4,6 @@
 
 import { analyzeCode, fetchMeta, mapErrorToDisplay } from "./api.js";
 import { clearHistoryEntries, loadHistory, saveHistoryEntry } from "./history.js";
-import { indicatorMove, prefersReducedMotion, revealOnScroll, ripple } from "./motion.js";
 import { renderResults } from "./render.js";
 import { loadSamples } from "./samples.js";
 import { initTheme } from "./theme.js";
@@ -19,13 +18,9 @@ const PIPELINE_MESSAGES = [
 
 function init() {
   const refs = {
-    topbar: document.getElementById("topbar"),
-    scrollProgress: document.getElementById("scroll-progress"),
-    backToTopBtn: document.getElementById("back-to-top-btn"),
     aiStatusPill: document.getElementById("ai-status-pill"),
     aiStatusText: document.getElementById("ai-status-text"),
     themeButtons: document.querySelectorAll("[data-theme-choice]"),
-    modeTabsContainer: document.getElementById("mode-tabs"),
     modeTabs: Array.from(document.querySelectorAll("#mode-tabs [role='radio']")),
     lifecycleChips: Array.from(document.querySelectorAll("[data-lifecycle-mode]")),
     modeDescription: document.getElementById("mode-description"),
@@ -46,7 +41,6 @@ function init() {
     analyzeBtn: document.getElementById("analyze-btn"),
     cancelBtn: document.getElementById("cancel-btn"),
     shortcutHint: document.getElementById("analyze-shortcut-hint"),
-    resultsPane: document.getElementById("results-pane"),
     emptyState: document.getElementById("empty-state"),
     loadingState: document.getElementById("loading-state"),
     pipelineSteps: Array.from(document.querySelectorAll("#pipeline-stepper .step-pill")),
@@ -91,119 +85,19 @@ function init() {
     stepperTimer: null,
     lastFocusedBeforeModal: null,
     samplesByMode: {},
-    wasOverLimit: false,
   };
 
   initTheme(refs.themeButtons);
-  revealOnScroll("[data-reveal]");
-
   if (/Mac|iPhone|iPad/.test(navigator.platform || "")) {
     refs.shortcutHint.textContent = "Cmd+Enter";
   }
 
-  // Pause background aurora animations when tab is hidden
-  document.addEventListener("visibilitychange", () => {
-    document.body.classList.toggle("animations-paused", document.hidden);
-  });
-
-  // Topbar glass border, scroll progress bar, and back-to-top button
-  let scrollRaf = 0;
-  const syncScrollChrome = () => {
-    scrollRaf = 0;
-    const y = window.scrollY || 0;
-    if (refs.topbar) {
-      refs.topbar.classList.toggle("is-scrolled", y > 8);
-    }
-    if (refs.scrollProgress) {
-      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-      const pct = Math.min(1, Math.max(0, y / maxScroll));
-      refs.scrollProgress.style.setProperty("--scroll-pct", String(pct));
-    }
-    if (refs.backToTopBtn) {
-      const visible = y > 360;
-      refs.backToTopBtn.hidden = !visible;
-      refs.backToTopBtn.classList.toggle("is-visible", visible);
-    }
-  };
-  window.addEventListener(
-    "scroll",
-    () => {
-      if (!scrollRaf) {
-        scrollRaf = requestAnimationFrame(syncScrollChrome);
-      }
-    },
-    { passive: true }
-  );
-  syncScrollChrome();
-
-  if (refs.backToTopBtn) {
-    refs.backToTopBtn.addEventListener("click", () => {
-      window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
-    });
-  }
-
-  // Subtle cursor spotlight on hover-capable desktops
-  if (
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(hover: hover)").matches &&
-    !prefersReducedMotion()
-  ) {
-    let spotRaf = 0;
-    let lastX = 0;
-    let lastY = 0;
-    window.addEventListener(
-      "pointermove",
-      (event) => {
-        lastX = event.clientX;
-        lastY = event.clientY;
-        if (!spotRaf) {
-          spotRaf = requestAnimationFrame(() => {
-            spotRaf = 0;
-            document.body.style.setProperty("--mx", `${lastX}px`);
-            document.body.style.setProperty("--my", `${lastY}px`);
-          });
-        }
-      },
-      { passive: true }
-    );
-  }
-
-  // Click ripples on primary buttons
-  document.addEventListener("click", (event) => {
-    const btn = event.target instanceof Element ? event.target.closest(".btn-primary") : null;
-    if (btn && !btn.disabled) {
-      ripple(btn, event);
-    }
-  });
-
   const showToast = (text) => {
     const toast = document.createElement("div");
     toast.className = "toast";
-    toast.tabIndex = 0;
-    const msg = document.createElement("span");
-    msg.textContent = text;
-    const bar = document.createElement("span");
-    bar.className = "toast-bar";
-    bar.setAttribute("aria-hidden", "true");
-    toast.append(msg, bar);
+    toast.textContent = text;
     refs.toastRegion.appendChild(toast);
-
-    let remaining = 2600;
-    let startedAt = Date.now();
-    let timerId = window.setTimeout(() => toast.remove(), remaining);
-
-    const pause = () => {
-      window.clearTimeout(timerId);
-      remaining = Math.max(300, remaining - (Date.now() - startedAt));
-    };
-    const resume = () => {
-      startedAt = Date.now();
-      timerId = window.setTimeout(() => toast.remove(), remaining);
-    };
-    toast.addEventListener("mouseenter", pause);
-    toast.addEventListener("mouseleave", resume);
-    toast.addEventListener("focusin", pause);
-    toast.addEventListener("focusout", resume);
+    window.setTimeout(() => toast.remove(), 2600);
   };
 
   const copyText = async (text, label) => {
@@ -228,40 +122,19 @@ function init() {
     showToast(`Downloaded ${filename}`);
   };
 
-  const syncAnalyzeReadyPulse = () => {
-    const hasCode = refs.codeInput.value.trim().length > 0;
-    const withinLimit = refs.codeInput.value.length <= state.maxCodeChars;
-    const noResultsYet = refs.resultsOutput.hidden && !state.inFlightController;
-    refs.analyzeBtn.dataset.ready = hasCode && withinLimit && noResultsYet ? "true" : "false";
-  };
-
   let gutterTimer = null;
   const syncGutterAndCounter = () => {
     const text = refs.codeInput.value;
     const lineCount = text ? text.split(/\r?\n/).length : 1;
     const len = text.length;
     refs.charCounter.textContent = `${len.toLocaleString()} / ${state.maxCodeChars.toLocaleString()} chars · ${lineCount} line${lineCount === 1 ? "" : "s"}`;
-
-    const overLimit = len > state.maxCodeChars;
-    if (overLimit) {
-      refs.charCounter.dataset.state = "limit";
-      if (!state.wasOverLimit && !prefersReducedMotion()) {
-        refs.charCounter.classList.remove("is-shaking");
-        void refs.charCounter.offsetWidth;
-        refs.charCounter.classList.add("is-shaking");
-      }
-    } else if (len >= state.maxCodeChars * 0.85) {
-      refs.charCounter.dataset.state = "warn";
-    } else {
-      refs.charCounter.dataset.state = "ok";
-    }
-    state.wasOverLimit = overLimit;
-    syncAnalyzeReadyPulse();
+    if (len > state.maxCodeChars) refs.charCounter.dataset.state = "limit";
+    else if (len >= state.maxCodeChars * 0.85) refs.charCounter.dataset.state = "warn";
+    else refs.charCounter.dataset.state = "ok";
 
     window.clearTimeout(gutterTimer);
     gutterTimer = window.setTimeout(() => {
-      const nums = Array.from({ length: lineCount }, (_, idx) => String(idx + 1)).join("\n");
-      refs.gutter.textContent = nums;
+      refs.gutter.textContent = Array.from({ length: lineCount }, (_, idx) => String(idx + 1)).join("\n");
       refs.gutter.scrollTop = refs.codeInput.scrollTop;
     }, 30);
   };
@@ -273,8 +146,7 @@ function init() {
 
   const renderSampleMenu = () => {
     refs.sampleMenu.replaceChildren();
-    const list = state.samplesByMode[state.mode] || [];
-    for (const sample of list) {
+    for (const sample of state.samplesByMode[state.mode] || []) {
       const item = document.createElement("button");
       item.type = "button";
       item.className = "sample-item";
@@ -283,7 +155,6 @@ function init() {
       const title = document.createElement("span");
       title.className = "sample-item-title";
       title.textContent = sample.title;
-
       const meta = document.createElement("span");
       meta.className = "sample-item-meta";
       meta.textContent = sample.meta;
@@ -304,21 +175,14 @@ function init() {
 
   const setMode = (nextMode) => {
     state.mode = nextMode;
-    let activeTab = null;
     for (const tab of refs.modeTabs) {
       const active = tab.dataset.mode === nextMode;
       tab.setAttribute("aria-checked", active ? "true" : "false");
       tab.tabIndex = active ? 0 : -1;
-      if (active) activeTab = tab;
     }
-    indicatorMove(refs.modeTabsContainer, activeTab);
-
     for (const chip of refs.lifecycleChips) {
-      if (chip.dataset.lifecycleMode === nextMode) {
-        chip.setAttribute("aria-current", "true");
-      } else {
-        chip.removeAttribute("aria-current");
-      }
+      if (chip.dataset.lifecycleMode === nextMode) chip.setAttribute("aria-current", "true");
+      else chip.removeAttribute("aria-current");
     }
     refs.modeDescription.textContent = state.modeDescriptions[nextMode] || "";
     refs.errorLogWrap.hidden = nextMode !== "debug";
@@ -328,11 +192,6 @@ function init() {
         : "Paste source code, a snippet, or drop a file here…";
     renderSampleMenu();
   };
-
-  window.addEventListener("resize", () => {
-    const activeTab = refs.modeTabs.find((tab) => tab.dataset.mode === state.mode) || null;
-    indicatorMove(refs.modeTabsContainer, activeTab);
-  });
 
   refs.modeTabs.forEach((tab, idx) => {
     tab.addEventListener("click", () => setMode(tab.dataset.mode));
@@ -448,7 +307,6 @@ function init() {
     refs.loadingState.hidden = view !== "loading";
     refs.errorState.hidden = view !== "error";
     refs.resultsOutput.hidden = view !== "results";
-    syncAnalyzeReadyPulse();
   };
 
   const stopStepper = () => {
@@ -479,7 +337,12 @@ function init() {
     refs.analyzeBtn.setAttribute("aria-busy", busy ? "true" : "false");
     refs.analyzeBtn.firstElementChild.textContent = busy ? "Analyzing…" : "Analyze";
     refs.cancelBtn.hidden = !busy;
-    syncAnalyzeReadyPulse();
+  };
+
+  const retryWithAi = () => {
+    state.useAi = true;
+    refs.useAiSwitch.setAttribute("aria-checked", "true");
+    runAnalysis();
   };
 
   const renderHistoryDrawer = () => {
@@ -512,11 +375,7 @@ function init() {
         renderResults(refs.resultsOutput, item.response, item.code, {
           onCopy: copyText,
           onDownload: downloadFile,
-          onRetryWithAi: () => {
-            state.useAi = true;
-            refs.useAiSwitch.setAttribute("aria-checked", "true");
-            runAnalysis();
-          },
+          onRetryWithAi: retryWithAi,
         });
         setViewState("results");
         closeHistory();
@@ -552,11 +411,8 @@ function init() {
 
   const openShortcuts = () => {
     state.lastFocusedBeforeModal = document.activeElement;
-    if (typeof refs.shortcutsDialog.showModal === "function") {
-      refs.shortcutsDialog.showModal();
-    } else {
-      refs.shortcutsDialog.setAttribute("open", "true");
-    }
+    if (typeof refs.shortcutsDialog.showModal === "function") refs.shortcutsDialog.showModal();
+    else refs.shortcutsDialog.setAttribute("open", "true");
     refs.shortcutsCloseBtn.focus();
   };
 
@@ -578,7 +434,7 @@ function init() {
     closeShortcuts();
   });
 
-  const runAnalysis = async () => {
+  async function runAnalysis() {
     if (state.inFlightController) return;
 
     const code = refs.codeInput.value.trim();
@@ -622,11 +478,7 @@ function init() {
       renderResults(refs.resultsOutput, result, code, {
         onCopy: copyText,
         onDownload: downloadFile,
-        onRetryWithAi: () => {
-          state.useAi = true;
-          refs.useAiSwitch.setAttribute("aria-checked", "true");
-          runAnalysis();
-        },
+        onRetryWithAi: retryWithAi,
       });
       setViewState("results");
       saveHistoryEntry({
@@ -647,9 +499,7 @@ function init() {
       } else {
         refs.errorTitle.textContent = mapped.title;
         refs.errorMessage.textContent = mapped.message;
-        refs.errorRequestId.textContent = mapped.requestId
-          ? `Request ID: ${mapped.requestId}`
-          : "";
+        refs.errorRequestId.textContent = mapped.requestId ? `Request ID: ${mapped.requestId}` : "";
         setViewState("error");
       }
     } finally {
@@ -659,20 +509,16 @@ function init() {
         setBusy(false);
       }
     }
-  };
+  }
 
   refs.analyzeBtn.addEventListener("click", runAnalysis);
   refs.retryBtn.addEventListener("click", runAnalysis);
   refs.cancelBtn.addEventListener("click", () => {
-    if (state.inFlightController) {
-      state.inFlightController.abort();
-    }
+    if (state.inFlightController) state.inFlightController.abort();
   });
 
   const runDemo = async () => {
-    if (!state.samplesByMode.security) {
-      state.samplesByMode = await loadSamples();
-    }
+    if (!state.samplesByMode.security) state.samplesByMode = await loadSamples();
     setMode("security");
     const sample = (state.samplesByMode.security || [])[0];
     if (!sample) {
@@ -689,13 +535,9 @@ function init() {
   refs.heroDemoBtn.addEventListener("click", runDemo);
   refs.emptyDemoBtn.addEventListener("click", runDemo);
   refs.heroPasteBtn.addEventListener("click", () => refs.codeInput.focus());
-  refs.copyCiBtn.addEventListener("click", () => {
-    copyText(refs.ciCliSnippet.textContent || "", "CI command");
-    refs.copyCiBtn.textContent = "✓ Copied";
-    window.setTimeout(() => {
-      refs.copyCiBtn.textContent = "Copy CI command";
-    }, 1500);
-  });
+  refs.copyCiBtn.addEventListener("click", () =>
+    copyText(refs.ciCliSnippet.textContent || "", "CI command")
+  );
 
   document.addEventListener("keydown", (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
@@ -704,11 +546,9 @@ function init() {
       return;
     }
     if (event.key === "Escape") {
-      if (!refs.historyBackdrop.hidden) {
-        closeHistory();
-      } else if (refs.shortcutsDialog.open) {
-        closeShortcuts();
-      } else if (!refs.sampleMenu.hidden) {
+      if (!refs.historyBackdrop.hidden) closeHistory();
+      else if (refs.shortcutsDialog.open) closeShortcuts();
+      else if (!refs.sampleMenu.hidden) {
         refs.sampleMenu.hidden = true;
         refs.sampleMenuBtn.setAttribute("aria-expanded", "false");
       } else if (state.inFlightController) {
@@ -718,9 +558,7 @@ function init() {
     }
 
     const activeTag = document.activeElement ? document.activeElement.tagName : "";
-    const typingInField =
-      activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT";
-    if (typingInField) return;
+    if (activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT") return;
 
     if (event.key === "?" || (event.key === "/" && event.shiftKey)) {
       event.preventDefault();
@@ -741,17 +579,13 @@ function init() {
 
   fetchMeta()
     .then((meta) => {
-      if (meta.version) {
-        refs.footerVersion.textContent = `v${meta.version}`;
-      }
+      if (meta.version) refs.footerVersion.textContent = `v${meta.version}`;
       if (meta.limits && meta.limits.max_code_chars) {
         state.maxCodeChars = meta.limits.max_code_chars;
         syncGutterAndCounter();
       }
       if (Array.isArray(meta.modes)) {
-        for (const m of meta.modes) {
-          state.modeDescriptions[m.id] = m.description;
-        }
+        for (const m of meta.modes) state.modeDescriptions[m.id] = m.description;
         setMode(state.mode);
       }
       const available = Boolean(meta.ai_available);
