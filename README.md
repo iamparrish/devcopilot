@@ -2,6 +2,9 @@
 
 **Hybrid static + Gemini AI engineering assistant spanning code review, security auditing, debugging, PR/diff review, unit test generation, and a deterministic CI/CD ship verdict.**
 
+- **Live App (Vercel):** <https://devcopilot-ten.vercel.app/>
+- **Repository:** <https://github.com/iamparrish/devcopilot.git>
+
 ## Challenge 4 Fit
 
 **Challenge 4 (Developer Tools & AI Engineering)** asks how AI can take part across the full software lifecycle rather than just generating code. DevCopilot embeds AI alongside deterministic engineering controls at every stage:
@@ -83,16 +86,7 @@ DevCopilot enforces strict module boundaries, small single-purpose functions, co
 - **Frontend Layout (`app/static/js/`)**: `api.js`, `diff.js`, `export.js`, `highlight.js`, `history.js`, `render.js`, `samples.js`, `theme.js` (single-responsibility ES modules) wired by `main.js`. CSS design tokens live exclusively in `app/static/css/tokens.css`.
 - **Checks**: Ruff enforces `E`, `F`, `I`, `B`, `UP`, `SIM`, `C4`, `C90` (`max-complexity = 10`), and `S` rules across `app/`, `tests/`, and `scripts/`.
 
-Run quality and test checks locally:
-
-```bash
-ruff check .
-ruff format --check .
-pytest -m "not live" --cov=app --cov-fail-under=85 -q
-node --test tests/js/*.test.mjs
-```
-
-## Tests, Coverage & Lint
+Run quality, coverage, and test gates locally:
 
 ```bash
 ruff check .
@@ -152,9 +146,11 @@ Exit codes: `0` (acceptable verdict), `1` (blocked / threshold failed), `2` (usa
 - **Accessibility**: Semantic landmarks (`header`, `nav`, `main`, `footer`), skip link, single `<h1>`, keyboard-navigable mode radiogroup, `aria-live` status/results regions, focus move on results load, non-color severity indicators (shape + text), `>= 44px` touch targets, `prefers-reduced-motion` support, and WCAG 2.1 AA contrast (`>= 4.5:1`) verified across light and dark palettes.
 - **Design System**: System sans/mono typography, layered light (`#F6F7FB` / `#FFFFFF` / `#5343D6`) and dark (`#0E101D` / `#151829` / `#9A8DFF`) tokens in `app/static/css/tokens.css`, 1px borders with subtle surface elevation, and a print stylesheet.
 
-## Deployment (Google Cloud Run)
+## Deployment (Vercel & Google Cloud Run)
 
-Deploy directly from source with environment variables:
+DevCopilot runs read-only with no writable local filesystem dependencies and is configured for Vercel FastAPI serverless deployment in `vercel.json` (`framework: "fastapi"`, entrypoint `app.main:app`). Set `GEMINI_API_KEY` (and optional `GEMINI_MODEL`) in Vercel Environment Variables and redeploy from `main`.
+
+Or deploy directly to Google Cloud Run from source with environment variables:
 
 ```bash
 gcloud run deploy devcopilot \
