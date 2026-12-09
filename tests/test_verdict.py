@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.schemas import Issue, IssueCategory, IssueSource, Severity, VerdictLabel
+from app.schemas import EngineType, Issue, IssueCategory, IssueSource, Severity, VerdictLabel
 from app.verdict import compute_ship_verdict
 
 
@@ -19,10 +19,37 @@ def _issue(severity: Severity, idx: int = 1) -> Issue:
     )
 
 
-def test_verdict_ready_with_no_issues() -> None:
-    verdict = compute_ship_verdict([])
+def test_verdict_ready_with_no_issues_in_hybrid_mode() -> None:
+    verdict = compute_ship_verdict([], engine=EngineType.HYBRID)
     assert verdict.label == VerdictLabel.READY
     assert "0 critical" in verdict.reason
+
+
+def test_verdict_unverified_with_no_blocking_issues_in_static_only_mode() -> None:
+    verdict = compute_ship_verdict(
+        [_issue(Severity.MEDIUM, 1)],
+        engine=EngineType.STATIC_ONLY,
+        ai_notice="timeout: Gemini API request timed out.",
+    )
+    assert verdict.label == VerdictLabel.UNVERIFIED
+    assert "NOT a full review" in verdict.reason
+    assert "timeout" in verdict.reason
+
+
+def test_verdict_static_only_still_blocks_on_critical_or_high() -> None:
+    critical = compute_ship_verdict(
+        [_issue(Severity.CRITICAL, 1)],
+        engine=EngineType.STATIC_ONLY,
+        ai_notice="missing_key: none",
+    )
+    assert critical.label == VerdictLabel.BLOCKED
+
+    high = compute_ship_verdict(
+        [_issue(Severity.HIGH, 1)],
+        engine=EngineType.STATIC_ONLY,
+        ai_notice="missing_key: none",
+    )
+    assert high.label == VerdictLabel.NEEDS_FIXES
 
 
 def test_verdict_ready_with_two_mediums_and_lows() -> None:

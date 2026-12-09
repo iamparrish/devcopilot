@@ -20,6 +20,20 @@ const VERDICT_META = {
   ready: { text: "Ready to ship", icon: "check" },
   needs_fixes: { text: "Needs fixes", icon: "warning" },
   blocked: { text: "Blocked", icon: "stop" },
+  unverified: { text: "Unverified (Static only)", icon: "unverified" },
+};
+
+const AI_CATEGORY_PLAIN = {
+  missing_key: "missing API key",
+  auth_failed: "authentication failed",
+  model_not_found: "model not found",
+  quota_exceeded: "quota exceeded",
+  timeout: "request timed out",
+  truncated_output: "output truncated",
+  safety_blocked: "blocked by safety filter",
+  invalid_output: "invalid model output",
+  network_error: "network or upstream error",
+  disabled_by_user: "AI toggle is off",
 };
 
 /**
@@ -133,6 +147,8 @@ function createSvgIcon(kind) {
     path.setAttribute("d", "M20 6L9 17l-5-5");
   } else if (kind === "warning") {
     path.setAttribute("d", "M12 9v4m0 4h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z");
+  } else if (kind === "unverified") {
+    path.setAttribute("d", "M12 22c5.52 0 10-4.48 10-10S17.52 2 12 2 2 6.48 2 12s4.48 10 10 10zm0-14v4m0 4h.01");
   } else {
     path.setAttribute("d", "M18 6L6 18M6 6l12 12");
   }
@@ -140,8 +156,15 @@ function createSvgIcon(kind) {
   return svg;
 }
 
-function createScoreRing(score) {
-  const band = getScoreBand(score);
+function formatNoticeReason(aiNotice) {
+  if (!aiNotice) return "AI unavailable";
+  const idx = aiNotice.indexOf(":");
+  const cat = idx >= 0 ? aiNotice.slice(0, idx).trim() : aiNotice.trim();
+  return AI_CATEGORY_PLAIN[cat] ? `${cat} (${AI_CATEGORY_PLAIN[cat]})` : aiNotice;
+}
+
+function createScoreRing(score, isStaticOnly = false) {
+  const band = isStaticOnly ? "neutral" : getScoreBand(score);
   const wrap = el("div", "score-ring-wrap");
 
   const svg = document.createElementNS(SVG_NS, "svg");
@@ -161,22 +184,23 @@ function createScoreRing(score) {
   arc.setAttribute("cx", "64");
   arc.setAttribute("cy", "64");
   arc.setAttribute("r", "54");
-  arc.style.setProperty("--score-pct", String(score));
+  arc.style.setProperty("--score-pct", isStaticOnly ? "0" : String(score));
 
   svg.append(track, arc);
 
   const center = el("div", "score-ring-center");
   center.append(
-    el("span", "score-ring-num", score),
-    el("span", "score-ring-band", band)
+    el("span", "score-ring-num", isStaticOnly ? "—" : score),
+    el("span", "score-ring-band", isStaticOnly ? "Static scan only" : band)
   );
 
   wrap.append(svg, center);
   return wrap;
 }
 
-function createProgressBarRow(label, value) {
-  const band = getScoreBand(value);
+function createProgressBarRow(label, value, isStaticOnly = false) {
+  const isUnverifiedHundred = isStaticOnly && value === 100;
+  const band = isUnverifiedHundred ? "neutral" : getScoreBand(value);
   const row = el("div", "score-bar-row");
   const labelNode = el("span", "score-bar-label", label);
 
@@ -189,10 +213,10 @@ function createProgressBarRow(label, value) {
 
   const fill = el("div", "progress-fill");
   fill.setAttribute("data-band", band);
-  fill.style.setProperty("--bar-pct", `${value}%`);
+  fill.style.setProperty("--bar-pct", isUnverifiedHundred ? "0%" : `${value}%`);
   track.appendChild(fill);
 
-  const valNode = el("span", "score-bar-val", value);
+  const valNode = el("span", "score-bar-val", isUnverifiedHundred ? "—" : value);
   row.append(labelNode, track, valNode);
   return row;
 }
@@ -209,6 +233,29 @@ export function renderResults(container, result, sourceCode, handlers) {
   const counts = summarizeIssueCounts(result.issues || []);
   const filterState = { severity: "all", category: "all" };
 
+  const isStaticOnly = result.engine === "static-only";
+
+  // Prominent banner above results when AI did not run
+  if (isStaticOnly) {
+    const reasonText = formatNoticeReason(result.ai_notice);
+    const banner = el("div", "ai-notice-banner animate-enter");
+    banner.setAttribute("role", "status");
+    banner.appendChild(
+      el(
+        "span",
+        null,
+        `AI review did not run (${reasonText}). Results below come from pattern matching only and miss logic bugs. Fix the AI setup or retry.`
+      )
+    );
+    if (typeof handlers.onRetryWithAi === "function") {
+      const retryAiBtn = el("button", "btn btn-sm btn-primary", "Retry with AI");
+      retryAiBtn.type = "button";
+      retryAiBtn.addEventListener("click", handlers.onRetryWithAi);
+      banner.appendChild(retryAiBtn);
+    }
+    container.appendChild(banner);
+  }
+
   // 1. Header card
   const headerCard = el("article", "card result-header animate-enter");
   const headerRow = el("div", "result-meta-row");
@@ -219,8 +266,8 @@ export function renderResults(container, result, sourceCode, handlers) {
   const badgeRow = el("div", "meta-badges");
   const engineBadge = el(
     "span",
-    `badge ${result.engine === "hybrid" ? "badge-hybrid" : "badge-static"}`,
-    result.engine === "hybrid" ? "Hybrid (Scanner + Gemini)" : "Static-only"
+    `badge ${isStaticOnly ? "badge-static" : "badge-hybrid"}`,
+    isStaticOnly ? "Static only" : "Hybrid AI"
   );
   badgeRow.append(
     engineBadge,
@@ -243,23 +290,30 @@ export function renderResults(container, result, sourceCode, handlers) {
 
   headerRow.append(titleHeading, reqWrap);
   headerCard.append(headerRow, badgeRow);
-
-  if (result.ai_notice) {
-    headerCard.appendChild(el("div", "ai-notice-banner", result.ai_notice));
-  }
   container.appendChild(headerCard);
 
   // 2. Score panel + summary + Ship Verdict
   const scoreCard = el("article", "card animate-enter animate-enter-delay-1");
+  const scoreTopRow = el("div", "card-header-row");
+  scoreTopRow.append(
+    el("h3", null, isStaticOnly ? "Pattern Scan Summary" : "Quality & Security Scores"),
+    el(
+      "span",
+      `badge ${isStaticOnly ? "badge-static" : "badge-hybrid"}`,
+      isStaticOnly ? "Static only" : "Hybrid AI"
+    )
+  );
+  scoreCard.appendChild(scoreTopRow);
+
   const scoreGrid = el("div", "score-panel");
-  scoreGrid.appendChild(createScoreRing(result.scores.overall));
+  scoreGrid.appendChild(createScoreRing(result.scores.overall, isStaticOnly));
 
   const barsCol = el("div", "score-bars");
   barsCol.append(
-    createProgressBarRow("Security", result.scores.security),
-    createProgressBarRow("Maintainability", result.scores.maintainability),
-    createProgressBarRow("Performance", result.scores.performance),
-    createProgressBarRow("Testability", result.scores.testability)
+    createProgressBarRow("Security", result.scores.security, isStaticOnly),
+    createProgressBarRow("Maintainability", result.scores.maintainability, isStaticOnly),
+    createProgressBarRow("Performance", result.scores.performance, isStaticOnly),
+    createProgressBarRow("Testability", result.scores.testability, isStaticOnly)
   );
   scoreGrid.appendChild(barsCol);
   scoreCard.appendChild(scoreGrid);

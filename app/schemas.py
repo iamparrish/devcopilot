@@ -60,6 +60,7 @@ class VerdictLabel(StrEnum):
     READY = "ready"
     NEEDS_FIXES = "needs_fixes"
     BLOCKED = "blocked"
+    UNVERIFIED = "unverified"
 
 
 class RiskLevel(StrEnum):

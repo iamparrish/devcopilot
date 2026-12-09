@@ -119,7 +119,7 @@ else
   fail "ruff check or format failed"
 fi
 
-if "$PY" -m pytest --cov=app --cov-fail-under=85 -q; then
+if "$PY" -m pytest -m "not live" --cov=app --cov-fail-under=85 -q; then
   pass "pytest coverage gate (>= 85%) passed"
 else
   fail "pytest coverage gate failed"

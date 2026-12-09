@@ -28,7 +28,7 @@ async def test_health_ready_meta_and_docs_disabled(static_settings: Settings) ->
         assert ready.json() == {
             "status": "ready",
             "ai_available": False,
-            "model": "gemini-2.5-flash",
+            "model": "gemini-3.5-flash-lite",
         }
 
         meta = await client.get("/api/meta")

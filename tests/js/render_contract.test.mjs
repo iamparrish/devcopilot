@@ -40,4 +40,6 @@ test("render data-prep helpers match shared fixture contract", () => {
 
   assert.equal(getSeverityMeta("critical").shape, "◆");
   assert.equal(getVerdictMeta("blocked").icon, "stop");
+  assert.equal(getVerdictMeta("unverified").icon, "unverified");
+  assert.match(getVerdictMeta("unverified").text, /Unverified/);
 });

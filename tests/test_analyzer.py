@@ -195,9 +195,9 @@ async def test_transient_retry_uses_fallback_model_and_succeeds(ai_settings: Set
     res = await analyzer.analyze(AnalyzeRequest(code="x = 1"), request_id="r-retry")
     assert res.engine == EngineType.HYBRID
     assert models_called == [
-        "gemini-2.5-flash",
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
     ]
 
 
@@ -213,7 +213,96 @@ async def test_retry_exhaustion_degrades_gracefully(ai_settings: Settings) -> No
     )
     res = await analyzer.analyze(AnalyzeRequest(code="x = 1"), request_id="r-fail")
     assert res.engine == EngineType.STATIC_ONLY
-    assert res.ai_notice is not None and "unavailable" in res.ai_notice.lower()
+    assert res.ai_notice is not None and res.ai_notice.startswith("timeout:")
+    assert res.ship_verdict.label == VerdictLabel.UNVERIFIED
+    assert (
+        res.summary == "No known risky patterns detected. This does not mean the code is correct."
+    )
+
+
+@pytest.mark.anyio
+async def test_degraded_static_fallback_is_never_cached(ai_settings: Settings) -> None:
+    calls = 0
+
+    async def fail_then_succeed(*, model, contents, config):
+        nonlocal calls
+        calls += 1
+        if calls <= 3:
+            raise TimeoutError("transient outage")
+        return _fake_response(json.dumps({"summary": "AI succeeded on retry.", "issues": []}))
+
+    cache: LRUTTLCache = LRUTTLCache(max_size=16, ttl_seconds=60.0)
+    analyzer = HybridAnalyzer(
+        ai_settings,
+        cache=cache,
+        client_factory=lambda _k: _make_fake_client(fail_then_succeed),
+        sleep_fn=_noop_sleep,
+    )
+    req = AnalyzeRequest(code="def add(a, b):\n    return a + b\n", use_ai=True)
+    first = await analyzer.analyze(req, request_id="r-degraded")
+    assert first.engine == EngineType.STATIC_ONLY
+    assert cache.size == 0
+
+    second = await analyzer.analyze(req, request_id="r-recovered")
+    assert second.engine == EngineType.HYBRID
+    assert cache.size == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("exc_factory", "expected_prefix"),
+    [
+        (
+            lambda: genai_errors.APIError(401, {"error": {"message": "bad key"}}, None),
+            "auth_failed:",
+        ),
+        (
+            lambda: genai_errors.APIError(404, {"error": {"message": "missing model"}}, None),
+            "model_not_found:",
+        ),
+        (
+            lambda: genai_errors.APIError(429, {"error": {"message": "quota"}}, None),
+            "quota_exceeded:",
+        ),
+        (lambda: TimeoutError("timed out"), "timeout:"),
+        (lambda: ConnectionError("dns failed"), "network_error:"),
+    ],
+)
+async def test_all_ai_notice_categories_from_failures(
+    ai_settings: Settings, exc_factory, expected_prefix: str
+) -> None:
+    async def failing_handler(*, model, contents, config):
+        raise exc_factory()
+
+    analyzer = HybridAnalyzer(
+        ai_settings,
+        client_factory=lambda _k: _make_fake_client(failing_handler),
+        sleep_fn=_noop_sleep,
+    )
+    res = await analyzer.analyze(AnalyzeRequest(code="x = 1"), request_id="r-cat")
+    assert res.engine == EngineType.STATIC_ONLY
+    assert res.ai_notice is not None and res.ai_notice.startswith(expected_prefix)
+    assert res.ship_verdict.label == VerdictLabel.UNVERIFIED
+
+
+@pytest.mark.anyio
+async def test_safety_blocked_and_disabled_by_user_categories(ai_settings: Settings) -> None:
+    async def safety_handler(*, model, contents, config):
+        return _fake_response("", finish_reason=types.FinishReason.SAFETY)
+
+    analyzer = HybridAnalyzer(
+        ai_settings,
+        client_factory=lambda _k: _make_fake_client(safety_handler),
+        sleep_fn=_noop_sleep,
+    )
+    blocked = await analyzer.analyze(AnalyzeRequest(code="x = 1"), request_id="r-safe")
+    assert blocked.ai_notice is not None and blocked.ai_notice.startswith("safety_blocked:")
+
+    disabled = await analyzer.analyze(
+        AnalyzeRequest(code="x = 1", use_ai=False), request_id="r-off"
+    )
+    assert disabled.ai_notice is not None and disabled.ai_notice.startswith("disabled_by_user:")
+    assert disabled.ship_verdict.label == VerdictLabel.UNVERIFIED
 
 
 @pytest.mark.anyio

@@ -148,3 +148,14 @@ def test_frontend_js_has_no_unsafe_dom_sinks() -> None:
         text = js_file.read_text(encoding="utf-8")
         match = _UNSAFE_DOM_RE.search(text)
         assert match is None, f"Unsafe DOM API '{match.group(0)}' found in {js_file.name}"
+
+
+def test_frontend_defaults_use_ai_to_true() -> None:
+    index_path = _require_frontend()
+    html_text = index_path.read_text(encoding="utf-8")
+    assert 'id="use-ai-switch"' in html_text
+    assert 'role="switch" aria-checked="true"' in html_text
+
+    main_js = (_STATIC_DIR / "js" / "main.js").read_text(encoding="utf-8")
+    assert "useAi: true" in main_js
+    assert "use_ai: state.useAi" in main_js

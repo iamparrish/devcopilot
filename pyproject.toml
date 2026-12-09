@@ -23,6 +23,9 @@ ignore = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+    "live: optional integration test requiring a real GEMINI_API_KEY",
+]
 
 [tool.coverage.run]
 source = ["app"]

@@ -8,6 +8,25 @@
  * @returns {string}
  */
 export function buildMarkdownReport(result) {
+  const scoreLines =
+    result.engine === "static-only"
+      ? [
+          "## Scores",
+          "",
+          "- *Static scan only — full quality review requires AI analysis.*",
+          "",
+        ]
+      : [
+          "## Scores",
+          "",
+          `- **Overall:** ${result.scores.overall}/100`,
+          `- **Security:** ${result.scores.security}/100`,
+          `- **Maintainability:** ${result.scores.maintainability}/100`,
+          `- **Performance:** ${result.scores.performance}/100`,
+          `- **Testability:** ${result.scores.testability}/100`,
+          "",
+        ];
+
   const lines = [
     "# DevCopilot Analysis Report",
     "",
@@ -17,14 +36,7 @@ export function buildMarkdownReport(result) {
     `- **Language:** \`${result.detected_language}\``,
     `- **Ship Verdict:** \`${result.ship_verdict.label}\` — ${result.ship_verdict.reason}`,
     "",
-    "## Scores",
-    "",
-    `- **Overall:** ${result.scores.overall}/100`,
-    `- **Security:** ${result.scores.security}/100`,
-    `- **Maintainability:** ${result.scores.maintainability}/100`,
-    `- **Performance:** ${result.scores.performance}/100`,
-    `- **Testability:** ${result.scores.testability}/100`,
-    "",
+    ...scoreLines,
     "## Summary",
     "",
     result.summary,

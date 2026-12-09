@@ -29,7 +29,7 @@ If `GEMINI_API_KEY` is missing, rate-limited, truncated, or unavailable, DevCopi
 
 - **5 Lifecycle Modes**: `review`, `security`, `debug`, `diff`, `tests`.
 - **Hybrid Engine**: Deterministic ReDoS-safe static scanner always runs first; Gemini adds structured deeper findings (`google-genai` `client.aio` with `response_schema`).
-- **Deterministic Ship Gate**: Pure-Python verdict engine (`blocked` on critical, `needs_fixes` on high or >= 3 medium, else `ready`).
+- **Deterministic Ship Gate**: Pure-Python verdict engine (`blocked` on critical, `needs_fixes` on high or >= 3 medium, `unverified` in static-only mode when no blocking patterns matched, else `ready`).
 - **Accessible Vanilla UI**: Zero frameworks, zero build step, CSP-clean ES modules, line-numbered editor with drag-and-drop upload, 15 curated samples, LCS diff viewer, Markdown/JSON export, local history drawer, and keyboard shortcuts.
 
 ## Pipeline Architecture
@@ -66,8 +66,8 @@ Open `http://127.0.0.1:8000` in your browser. Without `GEMINI_API_KEY`, DevCopil
 | Variable | Default | Description |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | *(unset)* | Gemini API key; if unset, app runs in `static-only` mode. |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | Primary Gemini model ID for structured output. |
-| `GEMINI_FALLBACK_MODEL` | `gemini-2.5-flash-lite` | Optional fallback model used on the final retry attempt. |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Primary Gemini model ID for structured output. |
+| `GEMINI_FALLBACK_MODEL` | `gemini-3.5-flash` | Optional fallback model used on the final retry attempt. |
 | `GEMINI_TIMEOUT_SECONDS` | `45` | Per-call timeout for Gemini requests (`1..300`). |
 | `GEMINI_CONCURRENCY_LIMIT` | `4` | Max concurrent Gemini API calls via `asyncio.Semaphore`. |
 | `RATE_LIMIT_PER_MINUTE` | `10` | Sliding-window requests per minute per client IP on `/api/analyze`. |
@@ -144,7 +144,7 @@ gcloud run deploy devcopilot \
   --source . \
   --region us-central1 \
   --allow-unauthenticated \
-  --set-env-vars "GEMINI_MODEL=gemini-2.5-flash,RATE_LIMIT_PER_MINUTE=10,TRUSTED_PROXY_HOPS=1"
+  --set-env-vars "GEMINI_MODEL=gemini-3.5-flash-lite,RATE_LIMIT_PER_MINUTE=10,TRUSTED_PROXY_HOPS=1"
 ```
 
 Or bind `GEMINI_API_KEY` securely via Secret Manager:
@@ -155,13 +155,13 @@ gcloud run deploy devcopilot \
   --region us-central1 \
   --allow-unauthenticated \
   --set-secrets "GEMINI_API_KEY=gemini-api-key:latest" \
-  --set-env-vars "GEMINI_MODEL=gemini-2.5-flash,RATE_LIMIT_PER_MINUTE=10,TRUSTED_PROXY_HOPS=1"
+  --set-env-vars "GEMINI_MODEL=gemini-3.5-flash-lite,RATE_LIMIT_PER_MINUTE=10,TRUSTED_PROXY_HOPS=1"
 ```
 
 > **Scaling Note**: In-memory LRU+TTL cache (`app/cache.py`) and sliding-window rate-limiter buckets (`app/ratelimit.py`) are per-instance. Multi-instance Cloud Run deployments maintain independent caches and per-instance rate-limit counters unless backed by an external store such as Redis/Memorystore.
 
 ## Limitations and Future Work
 
-- **Live Gemini API Verification**: `GEMINI_API_KEY` was not configured in the local verification environment, so live Gemini API responses were verified through mocked `google-genai` unit tests rather than a live upstream call; static-only degradation was verified end-to-end.
+- **Live Gemini API Verification**: Verified with `scripts/check_gemini.py`, `tests/test_live_gemini.py`, and live `/api/analyze` calls using `gemini-3.5-flash-lite`.
 - **Local Docker Build**: The `Dockerfile` and `.dockerignore` follow Cloud Run best practices (`python:3.12-slim`, non-root user, `$PORT`), though the image build could not be executed locally because the Docker CLI is not installed on this machine.
 - **Future Work**: Optional Redis backend for shared multi-instance rate limiting/caching, SARIF output format in `app.cli`, and multi-file archive uploads.

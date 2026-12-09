@@ -66,16 +66,40 @@ def test_analyze_request_rejects_invalid_mode_and_extra_fields() -> None:
         AnalyzeRequest(code="x = 1", extra_field="bad")  # type: ignore[call-arg]
 
 
-def test_load_settings_validation(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_load_settings_validation(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    empty_env = tmp_path / ".env"
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "not-an-int")
     with pytest.raises(ConfigError):
-        load_settings()
+        load_settings(env_path=empty_env)
 
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
     with pytest.raises(ConfigError):
-        load_settings()
+        load_settings(env_path=empty_env)
 
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "15")
     monkeypatch.setenv("LOG_LEVEL", "INVALID_LEVEL")
     with pytest.raises(ConfigError):
-        load_settings()
+        load_settings(env_path=empty_env)
+
+
+def test_dotenv_loader_parses_quotes_comments_and_preserves_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "# Comment line\n"
+        "\n"
+        "GEMINI_API_KEY='quoted-test-key'\n"
+        'GEMINI_MODEL="gemini-3.5-flash"\n'
+        "export RATE_LIMIT_PER_MINUTE=25\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_MODEL", "existing-env-model")
+    monkeypatch.delenv("RATE_LIMIT_PER_MINUTE", raising=False)
+
+    settings = load_settings(env_path=env_file)
+    assert settings.gemini_api_key == "quoted-test-key"
+    # Existing real environment variable must NOT be overridden by .env
+    assert settings.gemini_model == "existing-env-model"
+    assert settings.rate_limit_per_minute == 25

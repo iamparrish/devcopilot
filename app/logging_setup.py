@@ -29,6 +29,8 @@ _EXTRA_FIELDS = (
     "duration_ms",
     "cached",
     "engine",
+    "ai_category",
+    "error_type",
 )
 
 

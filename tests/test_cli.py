@@ -41,7 +41,7 @@ def test_cli_fail_on_needs_fixes_behavior(tmp_path: Path, capsys) -> None:
     assert main([str(high_file), "--fail-on", "needs_fixes"]) == 1
     assert main([str(high_file), "--format", "markdown"]) == 0
     out = capsys.readouterr().out
-    assert "# DevCopilot Static Scan Report" in out
+    assert "# DevCopilot Static Pattern Scan Report (no AI)" in out
 
 
 def test_cli_missing_file_exits_two(tmp_path: Path) -> None:

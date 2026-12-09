@@ -33,6 +33,12 @@ def test_prompts_have_unique_delimiters_and_untrusted_boundary() -> None:
     assert f"<<<END_UNTRUSTED_CODE_{p1.delimiter_suffix}>>>" in p1.user_prompt
     assert f"<<<UNTRUSTED_ERROR_LOG_{p1.delimiter_suffix}>>>" in p1.user_prompt
     assert "Sample scanner finding" in p1.user_prompt
+    # Numbered lines and deep review checklist must be present
+    assert "1: def f():" in p1.user_prompt
+    assert "2:     return 1 / 0" in p1.user_prompt
+    assert "off-by-one" in p1.system_instruction.lower()
+    assert "edge cases" in p1.system_instruction.lower()
+    assert "resource leaks" in p1.system_instruction.lower()
 
 
 def test_prompt_neutralizes_delimiter_collisions() -> None:

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from app.config import MAX_CODE_CHARS
 from app.scanner import baseline_scores, scan_code
-from app.schemas import Issue, VerdictLabel
+from app.schemas import EngineType, Issue, VerdictLabel
 from app.verdict import compute_ship_verdict
 
 _BINARY_SAMPLE_BYTES = 4096
@@ -68,7 +68,7 @@ def _format_text(
     verdict_reason: str,
 ) -> str:
     lines = [
-        f"DevCopilot Static Gate — scanned {len(scanned_files)} file(s)",
+        f"DevCopilot Static Pattern Scan (no AI) — scanned {len(scanned_files)} file(s)",
         f"Verdict: {verdict_label.value.upper()} — {verdict_reason}",
     ]
     for note in skipped:
@@ -95,7 +95,7 @@ def _format_markdown(
     verdict_reason: str,
 ) -> str:
     lines = [
-        "# DevCopilot Static Scan Report",
+        "# DevCopilot Static Pattern Scan Report (no AI)",
         "",
         f"- **Files scanned:** {len(scanned_files)}",
         f"- **Ship verdict:** `{verdict_label.value}` — {verdict_reason}",
@@ -160,7 +160,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         issue.model_copy(update={"id": f"SCN-{idx:03d}"})
         for idx, issue in enumerate(all_issues, start=1)
     ]
-    verdict = compute_ship_verdict(renumbered)
+    verdict = compute_ship_verdict(renumbered, engine=EngineType.HYBRID)
     scores = baseline_scores(renumbered)
 
     if args.output_format == "json":

@@ -380,6 +380,11 @@ function init() {
         renderResults(refs.resultsOutput, item.response, item.code, {
           onCopy: copyText,
           onDownload: downloadFile,
+          onRetryWithAi: () => {
+            state.useAi = true;
+            refs.useAiSwitch.setAttribute("aria-checked", "true");
+            runAnalysis();
+          },
         });
         setViewState("results");
         closeHistory();
@@ -485,6 +490,11 @@ function init() {
       renderResults(refs.resultsOutput, result, code, {
         onCopy: copyText,
         onDownload: downloadFile,
+        onRetryWithAi: () => {
+          state.useAi = true;
+          refs.useAiSwitch.setAttribute("aria-checked", "true");
+          runAnalysis();
+        },
       });
       setViewState("results");
       saveHistoryEntry({

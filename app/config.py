@@ -1,10 +1,11 @@
-"""Configuration, constants, and custom exceptions for DevCopilot."""
+"""Configuration, constants, safe .env loading, and custom exceptions for DevCopilot."""
 
 from __future__ import annotations
 
 import logging
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 APP_NAME = "DevCopilot"
 APP_VERSION = "1.0.0"
@@ -20,9 +21,9 @@ MAX_SCANNER_ISSUES = 50
 CACHE_MAX_SIZE = 128
 CACHE_TTL_SECONDS = 3600
 
-# Gemini defaults (verified against official google-genai documentation)
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
-DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-2.5-flash-lite"
+# Gemini defaults (verified against live Gemini API & google-genai SDK)
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-3.5-flash"
 DEFAULT_GEMINI_TIMEOUT_SECONDS = 45.0
 DEFAULT_GEMINI_CONCURRENCY_LIMIT = 4
 AI_TEMPERATURE = 0.2
@@ -33,6 +34,8 @@ AI_MAX_OUTPUT_TOKENS = 8192
 # taking TRUSTED_PROXY_HOPS (default 1) from the right resists spoofed leftmost headers.
 DEFAULT_RATE_LIMIT_PER_MINUTE = 10
 DEFAULT_TRUSTED_PROXY_HOPS = 1
+
+_DEFAULT_ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
 SUPPORTED_MODES: tuple[dict[str, str], ...] = (
     {
@@ -91,6 +94,30 @@ class Settings:
     cache_ttl_seconds: int = CACHE_TTL_SECONDS
 
 
+def load_dotenv_file(env_path: Path | None = None) -> None:
+    """Load KEY=VALUE pairs from a local .env file without overriding os.environ."""
+    path = env_path if env_path is not None else _DEFAULT_ENV_PATH
+    if not path.is_file():
+        return
+
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        if "=" not in line:
+            continue
+        key, raw_value = line.split("=", 1)
+        key = key.strip()
+        if not key or key in os.environ:
+            continue
+        value = raw_value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        os.environ[key] = value
+
+
 def _parse_int_env(name: str, default: int, *, minimum: int, maximum: int) -> int:
     raw = os.getenv(name)
     if raw is None or not raw.strip():
@@ -117,8 +144,10 @@ def _parse_float_env(name: str, default: float, *, minimum: float, maximum: floa
     return value
 
 
-def load_settings() -> Settings:
-    """Load and validate application settings from environment variables."""
+def load_settings(env_path: Path | None = None) -> Settings:
+    """Load and validate application settings from .env and environment variables."""
+    load_dotenv_file(env_path)
+
     api_key_raw = os.getenv("GEMINI_API_KEY")
     api_key = api_key_raw.strip() if api_key_raw and api_key_raw.strip() else None
 

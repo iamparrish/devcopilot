@@ -681,8 +681,13 @@
 }
 
 .ai-notice-banner {
-  padding: 10px 14px;
-  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--sev-medium-bd);
   background: var(--sev-medium-bg);
   color: var(--sev-medium-fg);
@@ -738,6 +743,10 @@
 
 .score-ring-arc[data-band="poor"] {
   stroke: var(--poor-fg);
+}
+
+.score-ring-arc[data-band="neutral"] {
+  stroke: var(--border-strong);
 }
 
 .score-ring-center {
@@ -806,6 +815,10 @@
   background: var(--poor-fg);
 }
 
+.progress-fill[data-band="neutral"] {
+  background: var(--border-strong);
+}
+
 .score-bar-val {
   text-align: right;
   font-family: var(--font-mono);
@@ -854,6 +867,12 @@
   background: var(--poor-bg);
   color: var(--poor-fg);
   border-color: var(--poor-bd);
+}
+
+.verdict-badge[data-verdict="unverified"] {
+  background: var(--sev-info-bg);
+  color: var(--sev-info-fg);
+  border-color: var(--sev-info-bd);
 }
 
 /* Stat tiles */
