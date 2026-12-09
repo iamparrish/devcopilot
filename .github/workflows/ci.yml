@@ -33,7 +33,7 @@ jobs:
         run: pytest -m "not live" --cov=app --cov-fail-under=85 -q
 
       - name: Run JavaScript unit tests
-        run: node --test tests/js
+        run: node --test tests/js/*.test.mjs
 
       - name: Run static security gate on app package
         run: python -m app.cli app/*.py --format markdown --fail-on blocked

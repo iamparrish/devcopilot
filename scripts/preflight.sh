@@ -126,7 +126,7 @@ else
 fi
 
 if command -v node >/dev/null 2>&1; then
-  if node --test tests/js; then
+  if node --test tests/js/*.test.mjs; then
     pass "Node.js unit tests passed"
   else
     fail "Node.js unit tests failed"

@@ -81,7 +81,7 @@ Open `http://127.0.0.1:8000` in your browser. Without `GEMINI_API_KEY`, DevCopil
 ruff check .
 ruff format --check .
 pytest --cov=app --cov-fail-under=85 -q
-node --test tests/js
+node --test tests/js/*.test.mjs
 bash scripts/preflight.sh
 ```
 

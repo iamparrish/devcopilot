@@ -11,7 +11,7 @@ run:
 
 test:
 	$(PYTHON) -m pytest -q
-	node --test tests/js
+	node --test tests/js/*.test.mjs
 
 lint:
 	ruff check .
