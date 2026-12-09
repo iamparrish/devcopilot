@@ -94,6 +94,25 @@ class Settings:
     cache_ttl_seconds: int = CACHE_TTL_SECONDS
 
 
+def _parse_dotenv_line(raw_line: str) -> tuple[str, str] | None:
+    """Parse one KEY=VALUE line from a .env file, returning None for comments/blanks."""
+    line = raw_line.strip()
+    if not line or line.startswith("#"):
+        return None
+    if line.startswith("export "):
+        line = line[7:].strip()
+    if "=" not in line:
+        return None
+    key, raw_value = line.split("=", 1)
+    key = key.strip()
+    if not key:
+        return None
+    value = raw_value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+        value = value[1:-1]
+    return key, value
+
+
 def load_dotenv_file(env_path: Path | None = None) -> None:
     """Load KEY=VALUE pairs from a local .env file without overriding os.environ."""
     path = env_path if env_path is not None else _DEFAULT_ENV_PATH
@@ -101,24 +120,16 @@ def load_dotenv_file(env_path: Path | None = None) -> None:
         return
 
     for raw_line in path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
+        parsed = _parse_dotenv_line(raw_line)
+        if parsed is None:
             continue
-        if line.startswith("export "):
-            line = line[7:].strip()
-        if "=" not in line:
-            continue
-        key, raw_value = line.split("=", 1)
-        key = key.strip()
-        if not key or key in os.environ:
-            continue
-        value = raw_value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
-            value = value[1:-1]
-        os.environ[key] = value
+        key, value = parsed
+        if key not in os.environ:
+            os.environ[key] = value
 
 
 def _parse_int_env(name: str, default: int, *, minimum: int, maximum: int) -> int:
+    """Parse a bounded integer environment variable, raising ConfigError if invalid."""
     raw = os.getenv(name)
     if raw is None or not raw.strip():
         return default
@@ -132,6 +143,7 @@ def _parse_int_env(name: str, default: int, *, minimum: int, maximum: int) -> in
 
 
 def _parse_float_env(name: str, default: float, *, minimum: float, maximum: float) -> float:
+    """Parse a bounded floating-point environment variable, raising ConfigError if invalid."""
     raw = os.getenv(name)
     if raw is None or not raw.strip():
         return default
@@ -144,63 +156,51 @@ def _parse_float_env(name: str, default: float, *, minimum: float, maximum: floa
     return value
 
 
-def load_settings(env_path: Path | None = None) -> Settings:
-    """Load and validate application settings from .env and environment variables."""
-    load_dotenv_file(env_path)
-
-    api_key_raw = os.getenv("GEMINI_API_KEY")
-    api_key = api_key_raw.strip() if api_key_raw and api_key_raw.strip() else None
-
+def _load_gemini_models() -> tuple[str, str | None]:
+    """Read primary and optional fallback Gemini model names from the environment."""
     model = (os.getenv("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL).strip()
     if not model:
         raise ConfigError("GEMINI_MODEL cannot be empty.")
 
     fallback_raw = os.getenv("GEMINI_FALLBACK_MODEL")
     if fallback_raw is None:
-        fallback_model: str | None = DEFAULT_GEMINI_FALLBACK_MODEL
-    else:
-        fallback_model = fallback_raw.strip() or None
+        return model, DEFAULT_GEMINI_FALLBACK_MODEL
+    return model, fallback_raw.strip() or None
 
-    timeout_seconds = _parse_float_env(
-        "GEMINI_TIMEOUT_SECONDS",
-        DEFAULT_GEMINI_TIMEOUT_SECONDS,
-        minimum=1.0,
-        maximum=300.0,
-    )
-    concurrency_limit = _parse_int_env(
-        "GEMINI_CONCURRENCY_LIMIT",
-        DEFAULT_GEMINI_CONCURRENCY_LIMIT,
-        minimum=1,
-        maximum=64,
-    )
-    rate_limit = _parse_int_env(
-        "RATE_LIMIT_PER_MINUTE",
-        DEFAULT_RATE_LIMIT_PER_MINUTE,
-        minimum=1,
-        maximum=10_000,
-    )
-    trusted_proxy_hops = _parse_int_env(
-        "TRUSTED_PROXY_HOPS",
-        DEFAULT_TRUSTED_PROXY_HOPS,
-        minimum=0,
-        maximum=10,
-    )
 
-    enable_docs_raw = (os.getenv("ENABLE_DOCS") or "0").strip().lower()
-    enable_docs = enable_docs_raw in {"1", "true", "yes"}
-
+def _parse_log_level() -> str:
+    """Validate and normalize the LOG_LEVEL environment variable."""
     log_level = (os.getenv("LOG_LEVEL") or "INFO").strip().upper()
     if log_level not in logging.getLevelNamesMapping():
         raise ConfigError(f"Unsupported LOG_LEVEL: {log_level}")
+    return log_level
+
+
+def load_settings(env_path: Path | None = None) -> Settings:
+    """Load and validate application settings from .env and environment variables."""
+    load_dotenv_file(env_path)
+
+    api_key_raw = os.getenv("GEMINI_API_KEY")
+    api_key = api_key_raw.strip() if api_key_raw and api_key_raw.strip() else None
+    model, fallback_model = _load_gemini_models()
+    enable_docs_raw = (os.getenv("ENABLE_DOCS") or "0").strip().lower()
 
     return Settings(
         gemini_api_key=api_key,
         gemini_model=model,
         gemini_fallback_model=fallback_model,
-        gemini_timeout_seconds=timeout_seconds,
-        gemini_concurrency_limit=concurrency_limit,
-        rate_limit_per_minute=rate_limit,
-        trusted_proxy_hops=trusted_proxy_hops,
-        enable_docs=enable_docs,
-        log_level=log_level,
+        gemini_timeout_seconds=_parse_float_env(
+            "GEMINI_TIMEOUT_SECONDS", DEFAULT_GEMINI_TIMEOUT_SECONDS, minimum=1.0, maximum=300.0
+        ),
+        gemini_concurrency_limit=_parse_int_env(
+            "GEMINI_CONCURRENCY_LIMIT", DEFAULT_GEMINI_CONCURRENCY_LIMIT, minimum=1, maximum=64
+        ),
+        rate_limit_per_minute=_parse_int_env(
+            "RATE_LIMIT_PER_MINUTE", DEFAULT_RATE_LIMIT_PER_MINUTE, minimum=1, maximum=10_000
+        ),
+        trusted_proxy_hops=_parse_int_env(
+            "TRUSTED_PROXY_HOPS", DEFAULT_TRUSTED_PROXY_HOPS, minimum=0, maximum=10
+        ),
+        enable_docs=enable_docs_raw in {"1", "true", "yes"},
+        log_level=_parse_log_level(),
     )
