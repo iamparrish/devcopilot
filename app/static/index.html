@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DevCopilot — Hybrid Static &amp; Gemini Engineering Assistant</title>
+    <link rel="stylesheet" href="/css/tokens.css" />
+    <link rel="stylesheet" href="/css/base.css" />
+    <link rel="stylesheet" href="/css/components.css" />
+  </head>
+  <body>
+    <a href="#main-content" class="skip-link">Skip to workspace</a>
+
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <div class="brand">
+          <span class="brand-mark">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2L3 7v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-9-5z" />
+              <path d="M9.5 12.5L11.5 14.5L15 10" />
+            </svg>
+          </span>
+          <div class="brand-text">
+            <span class="brand-name">DevCopilot</span>
+            <span class="brand-tagline">Static + Gemini Lifecycle Gate</span>
+          </div>
+        </div>
+
+        <nav class="topbar-nav" aria-label="Primary navigation">
+          <a class="nav-link" href="#how-it-works">How it works</a>
+          <button type="button" class="btn btn-sm" id="history-open-btn" aria-haspopup="dialog">
+            History
+          </button>
+          <span class="tag-pill">Challenge 4</span>
+          <span class="ai-pill" id="ai-status-pill" data-available="false" role="status">
+            <span class="ai-dot" aria-hidden="true"></span>
+            <span id="ai-status-text">Checking AI…</span>
+          </span>
+          <div class="theme-group" role="group" aria-label="Theme">
+            <button type="button" class="theme-btn" data-theme-choice="light" aria-pressed="false">Light</button>
+            <button type="button" class="theme-btn" data-theme-choice="dark" aria-pressed="false">Dark</button>
+            <button type="button" class="theme-btn" data-theme-choice="system" aria-pressed="true">System</button>
+          </div>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main-content">
+      <section class="hero container animate-enter">
+        <div class="hero-inner">
+          <h1>Review, secure, debug and test your code, with AI in the loop.</h1>
+          <p class="hero-subhead">
+            A deterministic static scanner runs first, Gemini adds deeper lifecycle reasoning, and a deterministic ship gate keeps CI/CD honest even in static-only mode.
+          </p>
+          <div class="hero-actions">
+            <button type="button" class="btn btn-primary" id="hero-demo-btn">Try the demo</button>
+            <button type="button" class="btn" id="hero-paste-btn">Paste your own code</button>
+          </div>
+          <div class="lifecycle-strip" aria-label="Software lifecycle stages">
+            <button type="button" class="lifecycle-chip" data-lifecycle-mode="review">Write</button>
+            <span class="lifecycle-arrow" aria-hidden="true">→</span>
+            <button type="button" class="lifecycle-chip" data-lifecycle-mode="security">Review</button>
+            <span class="lifecycle-arrow" aria-hidden="true">→</span>
+            <button type="button" class="lifecycle-chip" data-lifecycle-mode="tests">Test</button>
+            <span class="lifecycle-arrow" aria-hidden="true">→</span>
+            <button type="button" class="lifecycle-chip" data-lifecycle-mode="debug">Debug</button>
+            <span class="lifecycle-arrow" aria-hidden="true">→</span>
+            <button type="button" class="lifecycle-chip" data-lifecycle-mode="diff">Ship</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="workspace container" aria-label="Code analysis workspace">
+        <section class="card input-pane animate-enter animate-enter-delay-1" aria-labelledby="input-heading">
+          <h2 id="input-heading" class="sr-only">Code Input and Controls</h2>
+
+          <div class="mode-tabs" role="radiogroup" aria-label="Analysis mode" id="mode-tabs">
+            <button type="button" class="tab-btn" role="radio" aria-checked="true" data-mode="review" tabindex="0">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+              <span>Review</span>
+            </button>
+            <button type="button" class="tab-btn" role="radio" aria-checked="false" data-mode="security" tabindex="-1">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <span>Security</span>
+            </button>
+            <button type="button" class="tab-btn" role="radio" aria-checked="false" data-mode="debug" tabindex="-1">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/></svg>
+              <span>Debug</span>
+            </button>
+            <button type="button" class="tab-btn" role="radio" aria-checked="false" data-mode="diff" tabindex="-1">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+              <span>Diff / PR</span>
+            </button>
+            <button type="button" class="tab-btn" role="radio" aria-checked="false" data-mode="tests" tabindex="-1">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 3h6v4l4 10a2 2 0 0 1-1.8 2.8H6.8A2 2 0 0 1 5 17L9 7V3z"/></svg>
+              <span>Tests</span>
+            </button>
+          </div>
+
+          <p class="mode-description" id="mode-description">
+            General review covering bugs, performance, maintainability, and style.
+          </p>
+
+          <div class="editor-toolbar">
+            <div class="toolbar-group">
+              <label for="language-select" class="sr-only">Programming language</label>
+              <select id="language-select" class="select-input">
+                <option value="auto">Auto-detect</option>
+                <option value="python">Python</option>
+                <option value="javascript">JavaScript</option>
+                <option value="typescript">TypeScript</option>
+                <option value="go">Go</option>
+                <option value="rust">Rust</option>
+                <option value="java">Java</option>
+                <option value="sql">SQL</option>
+                <option value="diff">Unified Diff</option>
+              </select>
+
+              <div class="sample-menu-wrap">
+                <button type="button" class="btn btn-sm" id="sample-menu-btn" aria-expanded="false" aria-controls="sample-menu">
+                  Load sample
+                </button>
+                <div class="sample-menu" id="sample-menu" hidden role="menu" aria-label="Sample code snippets"></div>
+              </div>
+            </div>
+
+            <div class="toolbar-group">
+              <input type="file" id="file-upload-input" class="sr-only" aria-label="Upload source file" accept=".py,.js,.mjs,.ts,.tsx,.jsx,.go,.rs,.java,.sql,.diff,.patch,.txt,.json,.yaml,.yml" />
+              <button type="button" class="btn btn-sm" id="upload-file-btn">Upload file</button>
+              <button type="button" class="btn btn-sm" id="clear-btn">Clear</button>
+            </div>
+          </div>
+
+          <div class="editor-shell" id="editor-dropzone" data-dragover="false">
+            <div class="drop-overlay" id="drop-overlay" hidden>Drop source or diff file to load</div>
+            <pre class="editor-gutter" id="editor-gutter" aria-hidden="true">1</pre>
+            <label for="code-input" class="sr-only">Source code or unified git diff</label>
+            <textarea
+              id="code-input"
+              class="code-input"
+              spellcheck="false"
+              placeholder="Paste source code, a snippet, or drop a file here…"
+            ></textarea>
+          </div>
+
+          <div class="editor-footer">
+            <span class="char-counter" id="char-counter" aria-live="polite" data-state="ok">
+              0 / 20,000 chars · 1 line
+            </span>
+          </div>
+
+          <div class="error-log-wrap" id="error-log-wrap" hidden>
+            <label for="error-log-input" class="field-label">Error log or stack trace (required for Debug)</label>
+            <textarea
+              id="error-log-input"
+              class="log-input"
+              spellcheck="false"
+              placeholder="Paste exception traceback, HTTP error, or stack trace…"
+            ></textarea>
+          </div>
+
+          <div class="submit-bar">
+            <button type="button" class="switch-btn" id="use-ai-switch" role="switch" aria-checked="true">
+              <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+              <span>Use AI (Gemini)</span>
+            </button>
+
+            <div class="submit-actions">
+              <button type="button" class="btn btn-danger" id="cancel-btn" hidden>Cancel</button>
+              <button type="button" class="btn btn-primary" id="analyze-btn" aria-busy="false">
+                <span>Analyze</span>
+                <span class="kbd-hint" id="analyze-shortcut-hint">Ctrl+Enter</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="results-pane" id="results-pane" aria-live="polite" tabindex="-1">
+          <div class="card empty-state animate-enter animate-enter-delay-2" id="empty-state">
+            <svg width="68" height="68" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2" role="img" aria-label="Code verification shield illustration">
+              <rect x="8" y="10" width="48" height="44" rx="8" />
+              <path d="M18 22h16M18 30h28M18 38h12" />
+              <circle cx="44" cy="40" r="10" fill="var(--surface)" />
+              <path d="M40 40l3 3 5-6" />
+            </svg>
+            <h2>Ready to inspect your code</h2>
+            <ul class="tips-list">
+              <li>1. Pick a lifecycle mode (Review, Security, Debug, Diff/PR, or Tests).</li>
+              <li>2. Paste code, load a sample, or drag-and-drop a file up to 20,000 chars.</li>
+              <li>3. Press Analyze for hybrid scanner + Gemini findings and a deterministic ship verdict.</li>
+            </ul>
+            <button type="button" class="btn btn-primary" id="empty-demo-btn">Try the demo</button>
+          </div>
+
+          <div class="card" id="loading-state" hidden>
+            <div class="pipeline-stepper" id="pipeline-stepper">
+              <div class="step-pill" data-step="0" data-state="active">1. Validate</div>
+              <div class="step-pill" data-step="1" data-state="pending">2. Scanner</div>
+              <div class="step-pill" data-step="2" data-state="pending">3. Gemini</div>
+              <div class="step-pill" data-step="3" data-state="pending">4. Verdict</div>
+            </div>
+            <p class="mode-description" id="loading-status-text">Validating input and checking rate limits…</p>
+            <div class="skeleton-stack" aria-hidden="true">
+              <div class="skeleton-line w-60"></div>
+              <div class="skeleton-line h-lg"></div>
+              <div class="skeleton-line w-90"></div>
+              <div class="skeleton-line w-60"></div>
+            </div>
+          </div>
+
+          <div class="card error-state" id="error-state" role="alert" hidden>
+            <h2 id="error-title">Analysis failed</h2>
+            <p id="error-message"></p>
+            <p id="error-request-id"></p>
+            <div>
+              <button type="button" class="btn" id="retry-btn">Retry</button>
+            </div>
+          </div>
+
+          <div id="results-output" class="results-pane" hidden></div>
+        </section>
+      </section>
+
+      <section class="how-it-works container" id="how-it-works" aria-labelledby="how-heading">
+        <h2 class="section-heading" id="how-heading">How it works</h2>
+        <div class="steps-grid">
+          <article class="card step-card">
+            <span class="step-num">1</span>
+            <h3>Validate &amp; Rate-Limit</h3>
+            <p class="mode-description">Pure ASGI middleware enforces 100 KB limits, CSP headers, and trusted-hop IP rate limits.</p>
+          </article>
+          <article class="card step-card">
+            <span class="step-num">2</span>
+            <h3>Deterministic Scanner</h3>
+            <p class="mode-description">ReDoS-safe pattern rules detect secrets, injection sinks, unsafe deserialization, and style issues.</p>
+          </article>
+          <article class="card step-card">
+            <span class="step-num">3</span>
+            <h3>Gemini Hybrid Layer</h3>
+            <p class="mode-description">Prompt-isolated Gemini calls add deep review, tests, and PR comments—or degrade to static-only.</p>
+          </article>
+          <article class="card step-card">
+            <span class="step-num">4</span>
+            <h3>Merge, Score &amp; Verdict</h3>
+            <p class="mode-description">Findings are deduplicated and passed through a deterministic CI ship gate (Ready, Needs Fixes, Blocked).</p>
+          </article>
+        </div>
+
+        <article class="card ci-card">
+          <div>
+            <h3>Use DevCopilot as a CI Ship Gate</h3>
+            <p class="mode-description">Run the deterministic scanner offline in GitHub Actions with zero API keys required.</p>
+            <pre><code id="ci-cli-snippet">python -m app.cli src/**/*.py --format markdown --fail-on blocked</code></pre>
+          </div>
+          <button type="button" class="btn" id="copy-ci-btn">Copy CI command</button>
+        </article>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <span>DevCopilot <span id="footer-version">v1.0.0</span> · Built with Google Antigravity and the Gemini API</span>
+        <button type="button" class="btn btn-sm" id="shortcuts-open-btn">Keyboard shortcuts (?)</button>
+      </div>
+    </footer>
+
+    <div class="history-backdrop" id="history-backdrop" hidden>
+      <aside class="history-drawer" role="dialog" aria-modal="true" aria-labelledby="history-title">
+        <div class="card-header-row">
+          <h2 id="history-title">Recent Analyses</h2>
+          <button type="button" class="btn btn-sm" id="history-close-btn">Close</button>
+        </div>
+        <p class="mode-description" id="history-note" hidden>Browser storage is unavailable in this session.</p>
+        <div id="history-list" class="issue-list"></div>
+        <button type="button" class="btn btn-danger" id="history-clear-btn">Clear history</button>
+      </aside>
+    </div>
+
+    <dialog class="shortcuts-dialog" id="shortcuts-dialog" aria-labelledby="shortcuts-title">
+      <h2 id="shortcuts-title">Keyboard Shortcuts</h2>
+      <div class="shortcuts-list">
+        <div class="shortcut-row"><span>Run analysis</span><kbd class="kbd-hint">Ctrl / Cmd + Enter</kbd></div>
+        <div class="shortcut-row"><span>Focus code editor</span><kbd class="kbd-hint">/</kbd></div>
+        <div class="shortcut-row"><span>Cancel request / close modal</span><kbd class="kbd-hint">Esc</kbd></div>
+        <div class="shortcut-row"><span>Open shortcuts</span><kbd class="kbd-hint">?</kbd></div>
+      </div>
+      <button type="button" class="btn btn-primary" id="shortcuts-close-btn">Done</button>
+    </dialog>
+
+    <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+    <script type="module" src="/js/main.js"></script>
+  </body>
+</html>

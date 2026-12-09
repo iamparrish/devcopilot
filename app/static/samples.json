@@ -1,0 +1,117 @@
+{
+  "review": [
+    {
+      "title": "Buggy JS Cart Calculator",
+      "meta": "javascript · logic & catch bugs",
+      "language": "javascript",
+      "errorLog": "",
+      "code": "function calculateTotal(items, discountCode) {\n  let subtotal = 0;\n  for (let i = 0; i <= items.length; i++) {\n    try {\n      subtotal += items[i].price * items[i].qty;\n    } catch (err) {}\n  }\n  if (discountCode == \"SAVE20\") {\n    return subtotal * 0.8;\n  }\n  return subtotal;\n}"
+    },
+    {
+      "title": "Nested Python Order Processor",
+      "meta": "python · deep nesting & bare except",
+      "language": "python",
+      "errorLog": "",
+      "code": "def process_orders(orders, region, currency):\n    processed = []\n    for order in orders:\n        if order.get(\"active\"):\n            if order.get(\"region\") == region:\n                if order.get(\"currency\") == currency:\n                    if order.get(\"amount\", 0) > 0:\n                        try:\n                            processed.append(order[\"id\"])\n                        except:\n                            pass\n    return processed"
+    },
+    {
+      "title": "Clean Utility Module",
+      "meta": "python · passes ship gate",
+      "language": "python",
+      "errorLog": "",
+      "code": "def clamp_percentage(value: float) -> int:\n    \"\"\"Clamp a floating-point score into the inclusive [0, 100] range.\"\"\"\n    if value < 0:\n        return 0\n    if value > 100:\n        return 100\n    return round(value)"
+    }
+  ],
+  "security": [
+    {
+      "title": "Vulnerable Flask Endpoint",
+      "meta": "python · SQLi, secret & eval",
+      "language": "python",
+      "errorLog": "",
+      "code": "import sqlite3\nfrom flask import Flask, request\n\napp = Flask(__name__)\nAPI_SECRET = \"prod-secret-token-987654\"\n\n@app.route(\"/user\")\ndef get_user():\n    user_id = request.args.get(\"id\", \"\")\n    conn = sqlite3.connect(\"app.db\")\n    cur = conn.cursor()\n    cur.execute(f\"SELECT id, email FROM users WHERE id = {user_id}\")\n    row = cur.fetchone()\n    if request.args.get(\"expr\"):\n        return str(eval(request.args[\"expr\"]))\n    return {\"user\": row}\n\nif __name__ == \"__main__\":\n    app.run(debug=True)"
+    },
+    {
+      "title": "Unsafe Frontend DOM Renderer",
+      "meta": "javascript · DOM XSS & weak random",
+      "language": "javascript",
+      "errorLog": "",
+      "code": "function renderProfileBanner(containerId, userBio) {\n  const el = document.getElementById(containerId);\n  el.innerHTML = \"<div class='bio'>\" + userBio + \"</div>\";\n  const sessionToken = Math.random().toString(36).slice(2);\n  return sessionToken;\n}"
+    },
+    {
+      "title": "Insecure Config Loader & HTTP",
+      "meta": "python · yaml.load, pickle & TLS",
+      "language": "python",
+      "errorLog": "",
+      "code": "import pickle\nimport requests\nimport yaml\n\ndef sync_remote_config(url, raw_yaml, blob):\n    cfg = yaml.load(raw_yaml)\n    state = pickle.loads(blob)\n    resp = requests.get(url, verify=False, timeout=10)\n    return cfg, state, resp.status_code"
+    }
+  ],
+  "debug": [
+    {
+      "title": "KeyError in Webhook Handler",
+      "meta": "python · missing nested key",
+      "language": "python",
+      "errorLog": "Traceback (most recent call last):\n  File \"webhook.py\", line 8, in handle_event\n    user_email = payload[\"data\"][\"customer\"][\"email\"]\nKeyError: 'customer'",
+      "code": "def handle_event(payload: dict) -> str:\n    event_type = payload[\"type\"]\n    if event_type == \"invoice.paid\":\n        user_email = payload[\"data\"][\"customer\"][\"email\"]\n        return f\"Receipt queued for {user_email}\"\n    return \"ignored\""
+    },
+    {
+      "title": "JS TypeError on Empty API Array",
+      "meta": "javascript · undefined reduce",
+      "language": "javascript",
+      "errorLog": "TypeError: Cannot read properties of undefined (reading 'map')\n    at summarizeMetrics (metrics.js:3:25)",
+      "code": "function summarizeMetrics(report) {\n  const points = report.series.map((item) => item.value);\n  return points.reduce((acc, n) => acc + n, 0) / points.length;\n}"
+    },
+    {
+      "title": "ZeroDivisionError in Rate Calculator",
+      "meta": "python · empty window division",
+      "language": "python",
+      "errorLog": "ZeroDivisionError: division by zero\n  File \"rates.py\", line 4, in error_rate\n    return errors / total",
+      "code": "def error_rate(errors: int, total: int) -> float:\n    return errors / total\n\ndef format_status(errors: int, total: int) -> str:\n    pct = error_rate(errors, total) * 100\n    return f\"{pct:.1f}% errors\""
+    }
+  ],
+  "diff": [
+    {
+      "title": "Risky Auth Patch Diff",
+      "meta": "diff · SQLi & eval added",
+      "language": "diff",
+      "errorLog": "",
+      "code": "diff --git a/auth.py b/auth.py\nindex 4a12c01..8f91b22 100644\n--- a/auth.py\n+++ b/auth.py\n@@ -12,6 +12,8 @@ def verify_login(cursor, username, raw_filter):\n-    cursor.execute(\"SELECT id FROM users WHERE username = ?\", (username,))\n+    cursor.execute(f\"SELECT id FROM users WHERE username = '{username}'\")\n+    if raw_filter:\n+        return eval(raw_filter)\n     return cursor.fetchone()"
+    },
+    {
+      "title": "Frontend Sanitizer Fix Diff",
+      "meta": "diff · safe DOM textContent",
+      "language": "diff",
+      "errorLog": "",
+      "code": "diff --git a/ui.js b/ui.js\nindex 102aa11..421bb09 100644\n--- a/ui.js\n+++ b/ui.js\n@@ -4,4 +4,5 @@ export function showNotice(node, message) {\n-  node.innerHTML = message;\n+  node.textContent = message;\n+  node.setAttribute(\"role\", \"status\");\n }"
+    },
+    {
+      "title": "CORS & Debug Config Diff",
+      "meta": "diff · wildcard CORS & debug",
+      "language": "diff",
+      "errorLog": "",
+      "code": "diff --git a/settings.py b/settings.py\nindex 9912a10..bc31021 100644\n--- a/settings.py\n+++ b/settings.py\n@@ -1,4 +1,5 @@\n-DEBUG = False\n-ALLOWED_ORIGINS = [\"https://app.example.com\"]\n+debug = True\n+allow_origins = ['*']\n+API_KEY = \"AIzaSyD1234567890abcdefghijklmnopqrstu\""
+    }
+  ],
+  "tests": [
+    {
+      "title": "Password Policy Validator",
+      "meta": "python · boundary & edge cases",
+      "language": "python",
+      "errorLog": "",
+      "code": "def is_strong_password(password: str) -> bool:\n    if len(password) < 12:\n        return False\n    has_upper = any(ch.isupper() for ch in password)\n    has_lower = any(ch.islower() for ch in password)\n    has_digit = any(ch.isdigit() for ch in password)\n    return has_upper and has_lower and has_digit"
+    },
+    {
+      "title": "Sliding Window Debouncer",
+      "meta": "javascript · timers & args",
+      "language": "javascript",
+      "errorLog": "",
+      "code": "export function retryDelayMs(attempt, baseMs = 250, maxMs = 5000) {\n  if (attempt < 0) {\n    throw new RangeError(\"attempt must be non-negative\");\n  }\n  const exp = baseMs * Math.pow(2, attempt);\n  return Math.min(exp, maxMs);\n}"
+    },
+    {
+      "title": "CSV Safe Cell Escaper",
+      "meta": "python · formula injection guard",
+      "language": "python",
+      "errorLog": "",
+      "code": "def escape_csv_cell(value: str) -> str:\n    if value and value[0] in (\"=\", \"+\", \"-\", \"@\"):\n        return \"'\" + value\n    return value"
+    }
+  ]
+}
