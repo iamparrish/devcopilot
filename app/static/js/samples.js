@@ -1,5 +1,5 @@
 /**
- * Loader for curated sample code snippets (3 per mode) stored in /samples.json.
+ * Loader for curated sample code snippets (3 per mode) stored in samples.json.
  */
 
 let cachedSamples = null;
@@ -13,7 +13,8 @@ export async function loadSamples() {
     return cachedSamples;
   }
   try {
-    const response = await fetch("/samples.json", { method: "GET" });
+    const samplesUrl = new URL("../samples.json", import.meta.url);
+    const response = await fetch(samplesUrl, { method: "GET" });
     if (!response.ok) {
       return {};
     }

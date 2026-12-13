@@ -201,3 +201,26 @@ def test_css_has_no_keyframes_or_animations_and_static_files_under_60kb() -> Non
     for asset in _STATIC_DIR.rglob("*"):
         if asset.is_file():
             assert asset.stat().st_size <= 60 * 1024, f"{asset.name} exceeds 60 KB"
+
+
+def test_github_pages_root_entrypoint_mirrors_static_index() -> None:
+    repo_root = _STATIC_DIR.parent.parent
+    root_index = repo_root / "index.html"
+    nojekyll = repo_root / ".nojekyll"
+    assert root_index.is_file(), "Root index.html is required for GitHub Pages"
+    assert nojekyll.is_file(), ".nojekyll is required so GitHub Pages serves static assets directly"
+
+    static_html = _require_frontend().read_text(encoding="utf-8")
+    root_html = root_index.read_text(encoding="utf-8")
+
+    auditor = _FrontendHTMLAuditor()
+    auditor.feed(root_html)
+    assert auditor.asset_refs
+    for ref in auditor.asset_refs:
+        assert ref.startswith("./app/static/"), f"Expected relative asset path, got: {ref}"
+        assert (repo_root / ref.removeprefix("./")).is_file(), f"Missing asset: {ref}"
+
+    normalized = root_html.replace('href="./app/static/', 'href="/').replace(
+        'src="./app/static/', 'src="/'
+    )
+    assert normalized == static_html
