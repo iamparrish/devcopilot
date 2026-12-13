@@ -7,6 +7,13 @@ import { runLocalStaticAnalysis } from "./static_fallback.js";
 const DEFAULT_TIMEOUT_MS = 60_000;
 let staticHostDetected = false;
 
+function isGitHubPagesHost() {
+  return (
+    typeof window !== "undefined" &&
+    Boolean(window.location && window.location.hostname.endsWith(".github.io"))
+  );
+}
+
 export class ApiError extends Error {
   /**
    * @param {string} message
@@ -99,6 +106,10 @@ export function mapErrorToDisplay(err) {
  * @returns {Promise<object>}
  */
 export async function fetchMeta() {
+  if (isGitHubPagesHost()) {
+    staticHostDetected = true;
+    return { static_host: true, ai_available: false, version: "1.0.0" };
+  }
   const response = await fetch("/api/meta", { method: "GET" });
   if (response.status === 404 || response.status === 405 || response.status === 501) {
     staticHostDetected = true;
@@ -151,7 +162,8 @@ function normalizeCatchError(err, userCanceled, timedOut) {
  * @returns {Promise<object>}
  */
 export async function analyzeCode(payload, options = {}) {
-  if (staticHostDetected) {
+  if (staticHostDetected || isGitHubPagesHost()) {
+    staticHostDetected = true;
     return runLocalStaticAnalysis(payload);
   }
 
