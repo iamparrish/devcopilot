@@ -2,7 +2,6 @@
 
 **Hybrid static + Gemini AI engineering assistant spanning code review, security auditing, debugging, PR/diff review, unit test generation, and a deterministic CI/CD ship verdict.**
 
-- **Live App (Vercel):** <https://devcopilot-ten.vercel.app/>
 - **Repository:** <https://github.com/iamparrish/devcopilot.git>
 
 ## Challenge 4 Fit
@@ -146,11 +145,20 @@ Exit codes: `0` (acceptable verdict), `1` (blocked / threshold failed), `2` (usa
 - **Accessibility**: Semantic landmarks (`header`, `nav`, `main`, `footer`), skip link, single `<h1>`, keyboard-navigable mode radiogroup, `aria-live` status/results regions, focus move on results load, non-color severity indicators (shape + text), `>= 44px` touch targets, `prefers-reduced-motion` support, and WCAG 2.1 AA contrast (`>= 4.5:1`) verified across light and dark palettes.
 - **Design System**: System sans/mono typography, layered light (`#F6F7FB` / `#FFFFFF` / `#5343D6`) and dark (`#0E101D` / `#151829` / `#9A8DFF`) tokens in `app/static/css/tokens.css`, 1px borders with subtle surface elevation, and a print stylesheet.
 
-## Deployment (Vercel & Google Cloud Run)
+## Deployment (GitHub Pages & Google Cloud Run)
 
-DevCopilot runs read-only with no writable local filesystem dependencies and is configured for Vercel FastAPI serverless deployment in `vercel.json` (`framework: "fastapi"`, entrypoint `app.main:app`). Set `GEMINI_API_KEY` (and optional `GEMINI_MODEL`) in Vercel Environment Variables and redeploy from `main`.
+### GitHub Pages (Static UI)
 
-Or deploy directly to Google Cloud Run from source with environment variables:
+The repository includes a root `index.html` and `.nojekyll` referencing `app/static/` with relative paths so GitHub Pages serves the DevCopilot UI directly instead of `README.md`:
+
+1. Push to `main`.
+2. In **Settings → Pages**, set **Source** to **Deploy from a branch**, choose `main` and `/ (root)`, and save.
+
+> **Note:** GitHub Pages serves static files only; `/api/meta` and `/api/analyze` require running the FastAPI backend (locally or on Cloud Run).
+
+### Google Cloud Run (Full Hybrid Backend + UI)
+
+DevCopilot runs read-only with no writable local filesystem dependencies. Deploy directly to Google Cloud Run from source with environment variables:
 
 ```bash
 gcloud run deploy devcopilot \
