@@ -2,7 +2,10 @@
  * HTTP client and error taxonomy for DevCopilot backend endpoints.
  */
 
+import { runLocalStaticAnalysis } from "./static_fallback.js";
+
 const DEFAULT_TIMEOUT_MS = 60_000;
+let staticHostDetected = false;
 
 export class ApiError extends Error {
   /**
@@ -97,9 +100,14 @@ export function mapErrorToDisplay(err) {
  */
 export async function fetchMeta() {
   const response = await fetch("/api/meta", { method: "GET" });
+  if (response.status === 404 || response.status === 405 || response.status === 501) {
+    staticHostDetected = true;
+    return { static_host: true, ai_available: false, version: "1.0.0" };
+  }
   if (!response.ok) {
     throw new ApiError("Failed to load API metadata.", { status: response.status });
   }
+  staticHostDetected = false;
   return response.json();
 }
 
@@ -143,6 +151,10 @@ function normalizeCatchError(err, userCanceled, timedOut) {
  * @returns {Promise<object>}
  */
 export async function analyzeCode(payload, options = {}) {
+  if (staticHostDetected) {
+    return runLocalStaticAnalysis(payload);
+  }
+
   const controller = new AbortController();
   let timedOut = false;
   let userCanceled = false;
@@ -171,6 +183,10 @@ export async function analyzeCode(payload, options = {}) {
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
+    if (response.status === 404 || response.status === 405 || response.status === 501) {
+      staticHostDetected = true;
+      return runLocalStaticAnalysis(payload);
+    }
     const data = await parseJsonSafe(response);
     if (!response.ok) {
       throwForHttpError(response, data);

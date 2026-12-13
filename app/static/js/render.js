@@ -193,7 +193,7 @@ function createScoreRing(score, isStaticOnly = false) {
   const center = el("div", "score-ring-center");
   center.append(
     el("span", "score-ring-num", isStaticOnly ? "—" : score),
-    el("span", "score-ring-band", isStaticOnly ? "Static scan only" : band)
+    el("span", "score-ring-band", isStaticOnly ? "Static only" : band)
   );
   wrap.append(svg, center);
   return wrap;
@@ -235,17 +235,22 @@ const ISSUE_CATEGORIES = [
 ];
 const ISSUE_SEVERITIES = ["all", "critical", "high", "medium", "low", "info"];
 
-function createStaticNoticeBanner(aiNotice, onRetryWithAi) {
+function createStaticNoticeBanner(aiNotice, onRetryWithAi, requestId = "") {
+  const isStaticHost =
+    String(requestId).startsWith("local-") ||
+    (typeof aiNotice === "string" && aiNotice.includes("Static hosting"));
   const banner = el("div", "ai-notice-banner");
   banner.setAttribute("role", "status");
   banner.appendChild(
     el(
       "span",
       null,
-      `AI review did not run (${formatNoticeReason(aiNotice)}). Results below come from pattern matching only and miss logic bugs. Fix the AI setup or retry.`
+      isStaticHost
+        ? "Running in browser static mode (GitHub Pages). Deterministic pattern rules ran locally; deploy the FastAPI backend with GEMINI_API_KEY for Gemini AI review."
+        : `AI review did not run (${formatNoticeReason(aiNotice)}). Results below come from pattern matching only and miss logic bugs. Fix the AI setup or retry.`
     )
   );
-  if (typeof onRetryWithAi === "function") {
+  if (!isStaticHost && typeof onRetryWithAi === "function") {
     const retryAiBtn = el("button", "btn btn-sm btn-primary", "Retry with AI");
     retryAiBtn.type = "button";
     retryAiBtn.addEventListener("click", onRetryWithAi);
@@ -343,7 +348,7 @@ function createIssueDetailsCard(issue, handlers, jumpToLine) {
     el("span", "badge", issue.source),
     el("span", "issue-title", issue.title)
   );
-  summary.append(summaryMain, el("span", "mode-description", issue.line ? `Line ${issue.line}` : "File-level"));
+  summary.append(summaryMain, el("span", "mode-description issue-line-tag", issue.line ? `Line ${issue.line}` : "File-level"));
 
   const body = el("div", "issue-body");
   body.appendChild(el("p", null, issue.explanation));
@@ -442,9 +447,14 @@ function createCodeViewerSection(result, sourceCode) {
   const codeViewer = el("div", "code-viewer");
   let highlightedLine = null;
 
+  const severityRank = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
   const flaggedByLine = new Map();
   for (const issue of result.issues || []) {
-    if (issue.line && !flaggedByLine.has(issue.line)) flaggedByLine.set(issue.line, issue);
+    if (!issue.line) continue;
+    const existing = flaggedByLine.get(issue.line);
+    if (!existing || (severityRank[issue.severity] ?? 0) > (severityRank[existing.severity] ?? 0)) {
+      flaggedByLine.set(issue.line, issue);
+    }
   }
 
   (sourceCode || "").split(/\r?\n/).forEach((lineText, idx) => {
@@ -488,7 +498,10 @@ function createCodeViewerSection(result, sourceCode) {
 function createPrCard(pr) {
   const prCard = el("article", "card");
   const prTop = el("div", "card-header-row");
-  prTop.append(el("h3", null, `PR Review: ${pr.title}`), el("span", "sev-badge", `Risk: ${pr.risk_level}`));
+  const riskBadge = el("span", "sev-badge", `Risk: ${pr.risk_level}`);
+  const riskSev = pr.risk_level === "high" || pr.risk_level === "medium" || pr.risk_level === "low" ? pr.risk_level : "info";
+  riskBadge.setAttribute("data-severity", riskSev);
+  prTop.append(el("h3", null, `PR Review: ${pr.title}`), riskBadge);
   prCard.append(prTop, el("p", null, pr.description));
   if (pr.review_comments && pr.review_comments.length > 0) {
     const list = el("ul", "checklist");
@@ -616,7 +629,9 @@ export function renderResults(container, result, sourceCode, handlers) {
   const isStaticOnly = result.engine === "static-only";
 
   if (isStaticOnly) {
-    container.appendChild(createStaticNoticeBanner(result.ai_notice, handlers.onRetryWithAi));
+    container.appendChild(
+      createStaticNoticeBanner(result.ai_notice, handlers.onRetryWithAi, result.request_id)
+    );
   }
   container.appendChild(createHeaderCard(result, isStaticOnly, handlers.onCopy));
   container.appendChild(createScoreCard(result, isStaticOnly));

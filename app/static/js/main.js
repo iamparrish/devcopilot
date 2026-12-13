@@ -142,7 +142,15 @@ function syncGutterAndCounter(refs, state) {
 
 function renderSampleMenu(refs, state) {
   refs.sampleMenu.replaceChildren();
-  for (const sample of state.samplesByMode[state.mode] || []) {
+  const samples = state.samplesByMode[state.mode] || [];
+  if (samples.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "sample-empty";
+    empty.textContent = "No samples available for this mode.";
+    refs.sampleMenu.appendChild(empty);
+    return;
+  }
+  for (const sample of samples) {
     const item = document.createElement("button");
     item.type = "button";
     item.className = "sample-item";
@@ -289,6 +297,7 @@ function bindEditorAndUpload(refs, state, setViewState) {
   });
 
   refs.clearBtn.addEventListener("click", () => {
+    if (state.inFlightController) state.inFlightController.abort();
     refs.codeInput.value = "";
     refs.errorLogInput.value = "";
     refs.languageSelect.value = "auto";
@@ -409,15 +418,23 @@ function createAnalysisRunner(refs, state, setViewState) {
   const startStepper = () => {
     stopStepper();
     let activeStep = 0;
+    const messages = state.useAi
+      ? PIPELINE_MESSAGES
+      : [
+          PIPELINE_MESSAGES[0],
+          PIPELINE_MESSAGES[1],
+          "Skipping Gemini (static-only mode)…",
+          PIPELINE_MESSAGES[3],
+        ];
     const applyStep = (stepIdx) => {
       refs.pipelineSteps.forEach((elNode, idx) => {
         elNode.dataset.state = idx < stepIdx ? "done" : idx === stepIdx ? "active" : "pending";
       });
-      refs.loadingStatusText.textContent = PIPELINE_MESSAGES[stepIdx] || PIPELINE_MESSAGES[0];
+      refs.loadingStatusText.textContent = messages[stepIdx] || messages[0];
     };
     applyStep(0);
     state.stepperTimer = window.setInterval(() => {
-      activeStep = Math.min(activeStep + 1, PIPELINE_MESSAGES.length - 1);
+      activeStep = Math.min(activeStep + 1, messages.length - 1);
       applyStep(activeStep);
     }, STEPPER_TICK_MS);
   };
@@ -550,7 +567,11 @@ function loadStartupData(refs, state) {
       }
       const available = Boolean(meta.ai_available);
       refs.aiStatusPill.dataset.available = available ? "true" : "false";
-      refs.aiStatusText.textContent = available ? "Gemini ready" : "AI offline: static mode";
+      if (meta.static_host) {
+        refs.aiStatusText.textContent = "Static mode (GitHub Pages)";
+      } else {
+        refs.aiStatusText.textContent = available ? "Gemini ready" : "AI offline: static mode";
+      }
     })
     .catch(() => {
       refs.aiStatusPill.dataset.available = "false";
