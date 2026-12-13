@@ -3,6 +3,11 @@
  */
 
 import { analyzeCode, fetchMeta, mapErrorToDisplay } from "./api.js";
+import {
+  clearClientApiConfig,
+  loadClientApiConfig,
+  saveClientApiConfig,
+} from "./client_config.js";
 import { clearHistoryEntries, loadHistory, saveHistoryEntry } from "./history.js";
 import { renderResults } from "./render.js";
 import { loadSamples } from "./samples.js";
@@ -23,6 +28,15 @@ function collectDomRefs() {
   return {
     aiStatusPill: document.getElementById("ai-status-pill"),
     aiStatusText: document.getElementById("ai-status-text"),
+    apiConfigBtn: document.getElementById("api-config-btn"),
+    apiConfigDialog: document.getElementById("api-config-dialog"),
+    apiConfigForm: document.getElementById("api-config-form"),
+    apiKeyInput: document.getElementById("api-key-input"),
+    apiModelSelect: document.getElementById("api-model-select"),
+    apiBackendInput: document.getElementById("api-backend-input"),
+    apiPersistCheckbox: document.getElementById("api-persist-checkbox"),
+    apiClearBtn: document.getElementById("api-clear-btn"),
+    apiCancelBtn: document.getElementById("api-cancel-btn"),
     themeButtons: document.querySelectorAll("[data-theme-choice]"),
     modeTabs: Array.from(document.querySelectorAll("#mode-tabs [role='radio']")),
     lifecycleChips: Array.from(document.querySelectorAll("[data-lifecycle-mode]")),
@@ -312,15 +326,68 @@ function bindEditorAndUpload(refs, state, setViewState) {
   });
 }
 
-function buildResultHandlers(refs, retryWithAi) {
+function buildResultHandlers(refs, retryWithAi, openApiConfig) {
   return {
     onCopy: (text, label) => copyTextWithToast(refs.toastRegion, text, label),
     onDownload: (filename, content, mime) => downloadFileWithToast(refs.toastRegion, filename, content, mime),
     onRetryWithAi: retryWithAi,
+    onOpenApiConfig: openApiConfig,
   };
 }
 
-function createHistoryControls(refs, state, setViewState, retryWithAi) {
+function createApiConfigControls(refs, state, refreshMeta) {
+  const openApiConfig = () => {
+    const cfg = loadClientApiConfig();
+    refs.apiKeyInput.value = cfg.apiKey;
+    refs.apiModelSelect.value = cfg.model;
+    refs.apiBackendInput.value = cfg.backendUrl;
+    refs.apiPersistCheckbox.checked = cfg.persist;
+    state.lastFocusedBeforeModal = document.activeElement;
+    if (typeof refs.apiConfigDialog.showModal === "function") refs.apiConfigDialog.showModal();
+    else refs.apiConfigDialog.setAttribute("open", "true");
+    refs.apiKeyInput.focus();
+  };
+
+  const closeApiConfig = () => {
+    if (typeof refs.apiConfigDialog.close === "function" && refs.apiConfigDialog.open) {
+      refs.apiConfigDialog.close();
+    } else {
+      refs.apiConfigDialog.removeAttribute("open");
+    }
+    if (state.lastFocusedBeforeModal instanceof HTMLElement) state.lastFocusedBeforeModal.focus();
+  };
+
+  refs.apiConfigBtn.addEventListener("click", openApiConfig);
+  refs.apiCancelBtn.addEventListener("click", closeApiConfig);
+  refs.apiConfigDialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    closeApiConfig();
+  });
+  refs.apiConfigForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    saveClientApiConfig({
+      apiKey: refs.apiKeyInput.value,
+      model: refs.apiModelSelect.value,
+      backendUrl: refs.apiBackendInput.value,
+      persist: refs.apiPersistCheckbox.checked,
+    });
+    closeApiConfig();
+    refreshMeta();
+    showToast(refs.toastRegion, "API settings saved");
+  });
+  refs.apiClearBtn.addEventListener("click", () => {
+    clearClientApiConfig();
+    refs.apiKeyInput.value = "";
+    refs.apiBackendInput.value = "";
+    closeApiConfig();
+    refreshMeta();
+    showToast(refs.toastRegion, "Cleared saved API settings");
+  });
+
+  return { openApiConfig, closeApiConfig };
+}
+
+function createHistoryControls(refs, state, setViewState, retryWithAi, openApiConfig) {
   const renderHistoryDrawer = () => {
     const historyState = loadHistory();
     refs.historyNote.hidden = historyState.available;
@@ -348,7 +415,7 @@ function createHistoryControls(refs, state, setViewState, retryWithAi) {
         refs.languageSelect.value = item.language || "auto";
         refs.errorLogInput.value = item.errorLog || "";
         syncGutterAndCounter(refs, state);
-        renderResults(refs.resultsOutput, item.response, item.code, buildResultHandlers(refs, retryWithAi));
+        renderResults(refs.resultsOutput, item.response, item.code, buildResultHandlers(refs, retryWithAi, openApiConfig));
         setViewState("results");
         closeHistory();
       });
@@ -409,7 +476,7 @@ function createShortcutsControls(refs, state) {
   return { openShortcuts, closeShortcuts };
 }
 
-function createAnalysisRunner(refs, state, setViewState) {
+function createAnalysisRunner(refs, state, setViewState, openApiConfig) {
   const stopStepper = () => {
     window.clearInterval(state.stepperTimer);
     state.stepperTimer = null;
@@ -490,7 +557,7 @@ function createAnalysisRunner(refs, state, setViewState) {
         { signal: controller.signal }
       );
       if (requestSeq !== state.activeRequestSeq) return;
-      renderResults(refs.resultsOutput, result, code, buildResultHandlers(refs, retryWithAi));
+      renderResults(refs.resultsOutput, result, code, buildResultHandlers(refs, retryWithAi, openApiConfig));
       setViewState("results");
       saveHistoryEntry({ code, language: refs.languageSelect.value || "auto", errorLog, response: result });
       const heading = document.getElementById("results-heading");
@@ -528,6 +595,7 @@ function bindKeyboardShortcuts(refs, state, actions) {
     }
     if (event.key === "Escape") {
       if (!refs.historyBackdrop.hidden) actions.closeHistory();
+      else if (refs.apiConfigDialog.open) actions.closeApiConfig();
       else if (refs.shortcutsDialog.open) actions.closeShortcuts();
       else if (!refs.sampleMenu.hidden) {
         refs.sampleMenu.hidden = true;
@@ -549,12 +617,9 @@ function bindKeyboardShortcuts(refs, state, actions) {
   });
 }
 
-function loadStartupData(refs, state) {
-  loadSamples().then((samples) => {
-    state.samplesByMode = samples;
-    renderSampleMenu(refs, state);
-  });
-  fetchMeta()
+function refreshMetaStatus(refs, state) {
+  const clientCfg = loadClientApiConfig();
+  return fetchMeta()
     .then((meta) => {
       if (meta.version) refs.footerVersion.textContent = `v${meta.version}`;
       if (meta.limits && meta.limits.max_code_chars) {
@@ -567,16 +632,28 @@ function loadStartupData(refs, state) {
       }
       const available = Boolean(meta.ai_available);
       refs.aiStatusPill.dataset.available = available ? "true" : "false";
+      refs.apiConfigBtn.hidden = !(meta.static_host || clientCfg.backendUrl || clientCfg.apiKey);
       if (meta.static_host) {
-        refs.aiStatusText.textContent = "Static mode (GitHub Pages)";
+        refs.aiStatusText.textContent = available
+          ? "Gemini API connected"
+          : "Static mode · Add API key";
       } else {
         refs.aiStatusText.textContent = available ? "Gemini ready" : "AI offline: static mode";
       }
     })
     .catch(() => {
       refs.aiStatusPill.dataset.available = "false";
+      refs.apiConfigBtn.hidden = false;
       refs.aiStatusText.textContent = "AI status unavailable";
     });
+}
+
+function loadStartupData(refs, state) {
+  loadSamples().then((samples) => {
+    state.samplesByMode = samples;
+    renderSampleMenu(refs, state);
+  });
+  refreshMetaStatus(refs, state);
 }
 
 function init() {
@@ -594,13 +671,24 @@ function init() {
     refs.resultsOutput.hidden = view !== "results";
   };
 
-  const { runAnalysis, retryWithAi } = createAnalysisRunner(refs, state, setViewState);
-  const { closeHistory } = createHistoryControls(refs, state, setViewState, retryWithAi);
+  let openApiRef = () => {};
+  const { runAnalysis, retryWithAi } = createAnalysisRunner(refs, state, setViewState, () => openApiRef());
+  const { openApiConfig, closeApiConfig } = createApiConfigControls(refs, state, () =>
+    refreshMetaStatus(refs, state)
+  );
+  openApiRef = openApiConfig;
+  const { closeHistory } = createHistoryControls(refs, state, setViewState, retryWithAi, openApiConfig);
   const { openShortcuts, closeShortcuts } = createShortcutsControls(refs, state);
 
   bindModeControls(refs, state);
   bindEditorAndUpload(refs, state, setViewState);
-  bindKeyboardShortcuts(refs, state, { runAnalysis, closeHistory, openShortcuts, closeShortcuts });
+  bindKeyboardShortcuts(refs, state, {
+    runAnalysis,
+    closeHistory,
+    openShortcuts,
+    closeShortcuts,
+    closeApiConfig,
+  });
 
   refs.analyzeBtn.addEventListener("click", runAnalysis);
   refs.retryBtn.addEventListener("click", runAnalysis);

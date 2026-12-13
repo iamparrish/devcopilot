@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runLocalStaticAnalysis } from "../../app/static/js/static_fallback.js";
+import {
+  runBrowserHybridAnalysis,
+  runLocalStaticAnalysis,
+} from "../../app/static/js/static_fallback.js";
 
 test("runLocalStaticAnalysis blocks on critical security sink", () => {
   const res = runLocalStaticAnalysis({
@@ -55,4 +58,69 @@ test("runLocalStaticAnalysis catches f-string SQLi, API_SECRET, and empty catch"
     language: "javascript",
   });
   assert.ok(js.issues.some((i) => i.id === "SCN-008" && i.line === 1));
+});
+
+test("runBrowserHybridAnalysis calls Gemini REST endpoint and merges findings", async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = "";
+  let capturedKey = "";
+  globalThis.fetch = async (url, init) => {
+    capturedUrl = String(url);
+    capturedKey = init?.headers?.["x-goog-api-key"] || "";
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      summary: "Detected off-by-one loop bound.",
+                      detected_language: "javascript",
+                      security_score: 90,
+                      maintainability_score: 65,
+                      performance_score: 85,
+                      testability_score: 70,
+                      issues: [
+                        {
+                          severity: "high",
+                          category: "bug",
+                          line: 1,
+                          title: "Loop bound uses <= instead of <",
+                          explanation: "Iterates past array end.",
+                          suggested_fix: "Use i < items.length.",
+                        },
+                      ],
+                      improved_code: "for (let i = 0; i < items.length; i++) {}",
+                      unit_tests: "test('loop', () => {});",
+                      untested_scenarios: ["Empty items array"],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        };
+      },
+    };
+  };
+
+  try {
+    const res = await runBrowserHybridAnalysis(
+      { mode: "review", code: "for (let i = 0; i <= items.length; i++) {}", language: "javascript" },
+      { apiKey: "test-gemini-key", model: "gemini-3.5-flash-lite" }
+    );
+    assert.match(capturedUrl, /generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-3\.5-flash-lite:generateContent/);
+    assert.equal(capturedKey, "test-gemini-key");
+    assert.equal(res.engine, "hybrid");
+    assert.equal(res.ship_verdict.label, "needs_fixes");
+    assert.ok(res.issues.some((i) => i.source === "ai" && i.title.includes("<=")));
+    assert.equal(res.improved_code, "for (let i = 0; i < items.length; i++) {}");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

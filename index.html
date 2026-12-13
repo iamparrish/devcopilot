@@ -38,6 +38,7 @@
             <span class="ai-dot" aria-hidden="true"></span>
             <span id="ai-status-text">Checking AI…</span>
           </span>
+          <button type="button" class="btn btn-sm" id="api-config-btn" hidden>API Setup</button>
           <div class="theme-group" role="group" aria-label="Theme">
             <button type="button" class="theme-btn" data-theme-choice="light" aria-pressed="false">Light</button>
             <button type="button" class="theme-btn" data-theme-choice="dark" aria-pressed="false">Dark</button>
@@ -287,6 +288,55 @@
         <div class="shortcut-row"><span>Open shortcuts</span><kbd class="kbd-hint">?</kbd></div>
       </div>
       <button type="button" class="btn btn-primary" id="shortcuts-close-btn">Done</button>
+    </dialog>
+
+    <dialog class="shortcuts-dialog api-dialog" id="api-config-dialog" aria-labelledby="api-config-title">
+      <h2 id="api-config-title">Connect Gemini API</h2>
+      <p class="mode-description">
+        On static hosting (like GitHub Pages), keys stay strictly in your browser. Paste a Gemini API key to run hybrid AI analysis directly, or configure a hosted FastAPI backend URL.
+      </p>
+      <form id="api-config-form" class="api-config-form">
+        <div class="api-field">
+          <label for="api-key-input" class="field-label">Gemini API Key</label>
+          <input
+            type="password"
+            id="api-key-input"
+            class="text-input"
+            autocomplete="off"
+            placeholder="AIza..."
+          />
+        </div>
+        <div class="api-field">
+          <label for="api-model-select" class="field-label">Gemini Model</label>
+          <select id="api-model-select" class="select-input">
+            <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Default)</option>
+            <option value="gemini-3.5-flash">gemini-3.5-flash</option>
+            <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+            <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
+          </select>
+        </div>
+        <div class="api-field">
+          <label for="api-backend-input" class="field-label">Hosted FastAPI Backend URL (optional)</label>
+          <input
+            type="url"
+            id="api-backend-input"
+            class="text-input"
+            autocomplete="off"
+            placeholder="https://your-devcopilot-backend.run.app"
+          />
+        </div>
+        <label class="checkbox-row" for="api-persist-checkbox">
+          <input type="checkbox" id="api-persist-checkbox" />
+          <span>Remember in this browser (localStorage instead of session-only)</span>
+        </label>
+        <div class="api-dialog-actions">
+          <button type="button" class="btn btn-danger btn-sm" id="api-clear-btn">Clear saved</button>
+          <div class="toolbar-group">
+            <button type="button" class="btn btn-sm" id="api-cancel-btn">Cancel</button>
+            <button type="submit" class="btn btn-primary btn-sm" id="api-save-btn">Save &amp; Connect</button>
+          </div>
+        </div>
+      </form>
     </dialog>
 
     <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="true"></div>

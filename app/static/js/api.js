@@ -2,7 +2,8 @@
  * HTTP client and error taxonomy for DevCopilot backend endpoints.
  */
 
-import { runLocalStaticAnalysis } from "./static_fallback.js";
+import { loadClientApiConfig } from "./client_config.js";
+import { runBrowserHybridAnalysis } from "./static_fallback.js";
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 let staticHostDetected = false;
@@ -106,14 +107,25 @@ export function mapErrorToDisplay(err) {
  * @returns {Promise<object>}
  */
 export async function fetchMeta() {
+  const clientCfg = loadClientApiConfig();
+  if (clientCfg.backendUrl) {
+    const response = await fetch(`${clientCfg.backendUrl}/api/meta`, { method: "GET" });
+    if (!response.ok) {
+      throw new ApiError("Failed to load API metadata from configured backend.", {
+        status: response.status,
+      });
+    }
+    staticHostDetected = false;
+    return response.json();
+  }
   if (isGitHubPagesHost()) {
     staticHostDetected = true;
-    return { static_host: true, ai_available: false, version: "1.0.0" };
+    return { static_host: true, ai_available: Boolean(clientCfg.apiKey), version: "1.0.0" };
   }
   const response = await fetch("/api/meta", { method: "GET" });
   if (response.status === 404 || response.status === 405 || response.status === 501) {
     staticHostDetected = true;
-    return { static_host: true, ai_available: false, version: "1.0.0" };
+    return { static_host: true, ai_available: Boolean(clientCfg.apiKey), version: "1.0.0" };
   }
   if (!response.ok) {
     throw new ApiError("Failed to load API metadata.", { status: response.status });
@@ -162,11 +174,7 @@ function normalizeCatchError(err, userCanceled, timedOut) {
  * @returns {Promise<object>}
  */
 export async function analyzeCode(payload, options = {}) {
-  if (staticHostDetected || isGitHubPagesHost()) {
-    staticHostDetected = true;
-    return runLocalStaticAnalysis(payload);
-  }
-
+  const clientCfg = loadClientApiConfig();
   const controller = new AbortController();
   let timedOut = false;
   let userCanceled = false;
@@ -189,15 +197,20 @@ export async function analyzeCode(payload, options = {}) {
   }, DEFAULT_TIMEOUT_MS);
 
   try {
-    const response = await fetch("/api/analyze", {
+    if (!clientCfg.backendUrl && (staticHostDetected || isGitHubPagesHost())) {
+      staticHostDetected = true;
+      return await runBrowserHybridAnalysis(payload, clientCfg, { signal: controller.signal });
+    }
+    const baseUrl = clientCfg.backendUrl || "";
+    const response = await fetch(`${baseUrl}/api/analyze`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
-    if (response.status === 404 || response.status === 405 || response.status === 501) {
+    if (!clientCfg.backendUrl && (response.status === 404 || response.status === 405 || response.status === 501)) {
       staticHostDetected = true;
-      return runLocalStaticAnalysis(payload);
+      return await runBrowserHybridAnalysis(payload, clientCfg, { signal: controller.signal });
     }
     const data = await parseJsonSafe(response);
     if (!response.ok) {

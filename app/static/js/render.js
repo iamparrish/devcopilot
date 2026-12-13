@@ -235,22 +235,27 @@ const ISSUE_CATEGORIES = [
 ];
 const ISSUE_SEVERITIES = ["all", "critical", "high", "medium", "low", "info"];
 
-function createStaticNoticeBanner(aiNotice, onRetryWithAi, requestId = "") {
-  const isStaticHost =
-    String(requestId).startsWith("local-") ||
-    (typeof aiNotice === "string" && aiNotice.includes("Static hosting"));
+function createStaticNoticeBanner(aiNotice, onRetryWithAi, onOpenApiConfig, requestId = "") {
+  const isBrowserLocal = String(requestId).startsWith("local-");
+  const missingKey = typeof aiNotice === "string" && aiNotice.startsWith("missing_key:");
   const banner = el("div", "ai-notice-banner");
   banner.setAttribute("role", "status");
   banner.appendChild(
     el(
       "span",
       null,
-      isStaticHost
-        ? "Running in browser static mode (GitHub Pages). Deterministic pattern rules ran locally; deploy the FastAPI backend with GEMINI_API_KEY for Gemini AI review."
+      isBrowserLocal && missingKey
+        ? "Static browser mode: deterministic pattern rules ran locally. Add your Gemini API key (or backend URL) to run full Gemini AI review."
         : `AI review did not run (${formatNoticeReason(aiNotice)}). Results below come from pattern matching only and miss logic bugs. Fix the AI setup or retry.`
     )
   );
-  if (!isStaticHost && typeof onRetryWithAi === "function") {
+  if (isBrowserLocal && typeof onOpenApiConfig === "function") {
+    const cfgBtn = el("button", "btn btn-sm btn-primary", missingKey ? "Connect Gemini API" : "API Setup");
+    cfgBtn.type = "button";
+    cfgBtn.addEventListener("click", onOpenApiConfig);
+    banner.appendChild(cfgBtn);
+  }
+  if ((!isBrowserLocal || !missingKey) && typeof onRetryWithAi === "function") {
     const retryAiBtn = el("button", "btn btn-sm btn-primary", "Retry with AI");
     retryAiBtn.type = "button";
     retryAiBtn.addEventListener("click", onRetryWithAi);
@@ -630,7 +635,12 @@ export function renderResults(container, result, sourceCode, handlers) {
 
   if (isStaticOnly) {
     container.appendChild(
-      createStaticNoticeBanner(result.ai_notice, handlers.onRetryWithAi, result.request_id)
+      createStaticNoticeBanner(
+        result.ai_notice,
+        handlers.onRetryWithAi,
+        handlers.onOpenApiConfig,
+        result.request_id
+      )
     );
   }
   container.appendChild(createHeaderCard(result, isStaticOnly, handlers.onCopy));
