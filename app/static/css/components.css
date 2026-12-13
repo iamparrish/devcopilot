@@ -404,6 +404,7 @@
   height: 44px;
   min-height: 44px;
   padding: 0 12px;
+  line-height: 42px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface);
