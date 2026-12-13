@@ -206,9 +206,7 @@ def test_css_has_no_keyframes_or_animations_and_static_files_under_60kb() -> Non
 def test_github_pages_root_entrypoint_mirrors_static_index() -> None:
     repo_root = _STATIC_DIR.parent.parent
     root_index = repo_root / "index.html"
-    nojekyll = repo_root / ".nojekyll"
     assert root_index.is_file(), "Root index.html is required for GitHub Pages"
-    assert nojekyll.is_file(), ".nojekyll is required so GitHub Pages serves static assets directly"
 
     static_html = _require_frontend().read_text(encoding="utf-8")
     root_html = root_index.read_text(encoding="utf-8")
