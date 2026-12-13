@@ -17,10 +17,13 @@
   --print-text: #14162b;
   --print-border: #d9dce9;
   --ring: rgba(83, 67, 214, 0.35);
-  --shadow-1: 0 1px 3px rgba(20, 22, 43, 0.06), 0 1px 2px rgba(20, 22, 43, 0.04);
-  --shadow-2: 0 12px 28px rgba(20, 22, 43, 0.12), 0 2px 6px rgba(20, 22, 43, 0.06);
-  --surface-header: rgba(255, 255, 255, 0.88);
-  --hero-glow: radial-gradient(ellipse 75% 55% at 18% 0%, rgba(83, 67, 214, 0.1), transparent 72%);
+  --shadow-1: 0 1px 3px rgba(20, 22, 43, 0.05), 0 4px 12px rgba(20, 22, 43, 0.03);
+  --shadow-2: 0 14px 32px rgba(20, 22, 43, 0.12), 0 2px 8px rgba(20, 22, 43, 0.06);
+  --shadow-btn: 0 2px 8px rgba(83, 67, 214, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  --surface-header: rgba(255, 255, 255, 0.86);
+  --hero-glow: radial-gradient(ellipse 80% 55% at 15% 0%, rgba(83, 67, 214, 0.12), transparent 70%),
+    radial-gradient(ellipse 55% 45% at 85% 5%, rgba(45, 212, 191, 0.08), transparent 65%);
+  --card-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.8);
 
   --sev-critical-fg: #9f1239;
   --sev-critical-bg: #ffe4e8;
@@ -88,10 +91,13 @@
   --accent-soft: rgba(154, 141, 255, 0.15);
   --on-accent: #0c0e1a;
   --ring: rgba(154, 141, 255, 0.45);
-  --shadow-1: 0 1px 3px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.25);
-  --shadow-2: 0 14px 32px rgba(0, 0, 0, 0.5), 0 4px 10px rgba(0, 0, 0, 0.3);
-  --surface-header: rgba(21, 24, 41, 0.88);
-  --hero-glow: radial-gradient(ellipse 75% 55% at 18% 0%, rgba(154, 141, 255, 0.14), transparent 72%);
+  --shadow-1: 0 2px 6px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.2);
+  --shadow-2: 0 16px 36px rgba(0, 0, 0, 0.52), 0 4px 12px rgba(0, 0, 0, 0.3);
+  --shadow-btn: 0 4px 16px rgba(154, 141, 255, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  --surface-header: rgba(17, 20, 36, 0.85);
+  --hero-glow: radial-gradient(ellipse 80% 55% at 15% 0%, rgba(154, 141, 255, 0.16), transparent 70%),
+    radial-gradient(ellipse 55% 45% at 85% 5%, rgba(45, 212, 191, 0.09), transparent 65%);
+  --card-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 
   --sev-critical-fg: #fda4af;
   --sev-critical-bg: #3b0d19;
@@ -145,10 +151,13 @@
     --accent-soft: rgba(154, 141, 255, 0.15);
     --on-accent: #0c0e1a;
     --ring: rgba(154, 141, 255, 0.45);
-    --shadow-1: 0 1px 3px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.25);
-    --shadow-2: 0 14px 32px rgba(0, 0, 0, 0.5), 0 4px 10px rgba(0, 0, 0, 0.3);
-    --surface-header: rgba(21, 24, 41, 0.88);
-    --hero-glow: radial-gradient(ellipse 75% 55% at 18% 0%, rgba(154, 141, 255, 0.14), transparent 72%);
+    --shadow-1: 0 2px 6px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.2);
+    --shadow-2: 0 16px 36px rgba(0, 0, 0, 0.52), 0 4px 12px rgba(0, 0, 0, 0.3);
+    --shadow-btn: 0 4px 16px rgba(154, 141, 255, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    --surface-header: rgba(17, 20, 36, 0.85);
+    --hero-glow: radial-gradient(ellipse 80% 55% at 15% 0%, rgba(154, 141, 255, 0.16), transparent 70%),
+      radial-gradient(ellipse 55% 45% at 85% 5%, rgba(45, 212, 191, 0.09), transparent 65%);
+    --card-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 
     --sev-critical-fg: #fda4af;
     --sev-critical-bg: #3b0d19;

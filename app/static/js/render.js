@@ -338,6 +338,7 @@ function createStatsGrid(result) {
 
 function createIssueDetailsCard(issue, handlers, jumpToLine) {
   const details = el("details", "issue-card");
+  details.dataset.severity = issue.severity;
   if (issue.severity === "critical" || issue.severity === "high") details.open = true;
 
   const summary = el("summary", "issue-summary");

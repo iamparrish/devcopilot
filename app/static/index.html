@@ -51,6 +51,10 @@
     <main id="main-content">
       <section class="hero container">
         <div class="hero-inner">
+          <div class="hero-eyebrow">
+            <span class="ai-dot" aria-hidden="true"></span>
+            <span>Hybrid Static Scanner + Gemini AI Ship Gate</span>
+          </div>
           <h1 class="hero-title">Review, secure, debug and test your code, with AI in the loop.</h1>
           <p class="hero-subhead">
             A deterministic static scanner runs first, Gemini adds deeper lifecycle reasoning, and a deterministic ship gate keeps CI/CD honest even in static-only mode.
@@ -180,12 +184,14 @@
 
         <section class="results-pane" id="results-pane" aria-live="polite" tabindex="-1">
           <div class="card empty-state" id="empty-state">
-            <svg width="68" height="68" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2" role="img" aria-label="Code verification shield illustration">
-              <rect x="8" y="10" width="48" height="44" rx="8" />
-              <path d="M18 22h16M18 30h28M18 38h12" />
-              <circle cx="44" cy="40" r="10" fill="var(--surface)" />
-              <path d="M40 40l3 3 5-6" />
-            </svg>
+            <div class="empty-icon-wrap">
+              <svg width="44" height="44" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.4" role="img" aria-label="Code verification shield illustration">
+                <rect x="8" y="10" width="48" height="44" rx="8" />
+                <path d="M18 22h16M18 30h28M18 38h12" />
+                <circle cx="44" cy="40" r="10" fill="var(--surface)" />
+                <path d="M40 40l3 3 5-6" />
+              </svg>
+            </div>
             <h2>Ready to inspect your code</h2>
             <ul class="tips-list">
               <li>1. Pick a lifecycle mode (Review, Security, Debug, Diff/PR, or Tests).</li>
