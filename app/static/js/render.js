@@ -193,7 +193,7 @@ function createScoreRing(score, isStaticOnly = false) {
   const center = el("div", "score-ring-center");
   center.append(
     el("span", "score-ring-num", isStaticOnly ? "—" : score),
-    el("span", "score-ring-band", isStaticOnly ? "Static scan only" : band)
+    el("span", "score-ring-band", isStaticOnly ? "Static only" : band)
   );
   wrap.append(svg, center);
   return wrap;
@@ -343,7 +343,7 @@ function createIssueDetailsCard(issue, handlers, jumpToLine) {
     el("span", "badge", issue.source),
     el("span", "issue-title", issue.title)
   );
-  summary.append(summaryMain, el("span", "mode-description", issue.line ? `Line ${issue.line}` : "File-level"));
+  summary.append(summaryMain, el("span", "mode-description issue-line-tag", issue.line ? `Line ${issue.line}` : "File-level"));
 
   const body = el("div", "issue-body");
   body.appendChild(el("p", null, issue.explanation));
@@ -442,9 +442,14 @@ function createCodeViewerSection(result, sourceCode) {
   const codeViewer = el("div", "code-viewer");
   let highlightedLine = null;
 
+  const severityRank = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
   const flaggedByLine = new Map();
   for (const issue of result.issues || []) {
-    if (issue.line && !flaggedByLine.has(issue.line)) flaggedByLine.set(issue.line, issue);
+    if (!issue.line) continue;
+    const existing = flaggedByLine.get(issue.line);
+    if (!existing || (severityRank[issue.severity] ?? 0) > (severityRank[existing.severity] ?? 0)) {
+      flaggedByLine.set(issue.line, issue);
+    }
   }
 
   (sourceCode || "").split(/\r?\n/).forEach((lineText, idx) => {
@@ -488,7 +493,10 @@ function createCodeViewerSection(result, sourceCode) {
 function createPrCard(pr) {
   const prCard = el("article", "card");
   const prTop = el("div", "card-header-row");
-  prTop.append(el("h3", null, `PR Review: ${pr.title}`), el("span", "sev-badge", `Risk: ${pr.risk_level}`));
+  const riskBadge = el("span", "sev-badge", `Risk: ${pr.risk_level}`);
+  const riskSev = pr.risk_level === "high" || pr.risk_level === "medium" || pr.risk_level === "low" ? pr.risk_level : "info";
+  riskBadge.setAttribute("data-severity", riskSev);
+  prTop.append(el("h3", null, `PR Review: ${pr.title}`), riskBadge);
   prCard.append(prTop, el("p", null, pr.description));
   if (pr.review_comments && pr.review_comments.length > 0) {
     const list = el("ul", "checklist");

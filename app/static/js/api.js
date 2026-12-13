@@ -2,6 +2,8 @@
  * HTTP client and error taxonomy for DevCopilot backend endpoints.
  */
 
+import { runLocalStaticAnalysis } from "./static_fallback.js";
+
 const DEFAULT_TIMEOUT_MS = 60_000;
 
 export class ApiError extends Error {
@@ -97,6 +99,9 @@ export function mapErrorToDisplay(err) {
  */
 export async function fetchMeta() {
   const response = await fetch("/api/meta", { method: "GET" });
+  if (response.status === 404 || response.status === 405) {
+    return { static_host: true, ai_available: false, version: "1.0.0" };
+  }
   if (!response.ok) {
     throw new ApiError("Failed to load API metadata.", { status: response.status });
   }
@@ -171,6 +176,9 @@ export async function analyzeCode(payload, options = {}) {
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
+    if (response.status === 404 || response.status === 405) {
+      return runLocalStaticAnalysis(payload);
+    }
     const data = await parseJsonSafe(response);
     if (!response.ok) {
       throwForHttpError(response, data);

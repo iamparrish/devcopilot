@@ -10,6 +10,7 @@
 
 html {
   font-size: 16px;
+  scroll-behavior: smooth;
 }
 
 body {
@@ -20,6 +21,8 @@ body {
   line-height: 1.55;
   color: var(--text);
   background: var(--bg);
+  background-image: var(--hero-glow);
+  background-repeat: no-repeat;
   accent-color: var(--accent);
   -webkit-font-smoothing: antialiased;
 }
@@ -112,6 +115,18 @@ a:hover {
 @media (max-width: 768px) {
   .container {
     padding-inline: var(--sp-4);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
   }
 }
 
