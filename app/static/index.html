@@ -33,7 +33,6 @@
         <nav class="topbar-nav" aria-label="Primary navigation">
           <a class="nav-link" href="#how-it-works">How it works</a>
           <button type="button" class="btn btn-sm" id="history-open-btn" aria-haspopup="dialog">History</button>
-          <span class="tag-pill">Challenge 4</span>
           <span class="ai-pill" id="ai-status-pill" data-available="false" role="status">
             <span class="ai-dot" aria-hidden="true"></span>
             <span id="ai-status-text">Checking AI…</span>
@@ -51,28 +50,32 @@
     <main id="main-content">
       <section class="hero container">
         <div class="hero-inner">
-          <div class="hero-eyebrow">
-            <span class="ai-dot" aria-hidden="true"></span>
-            <span>Hybrid Static Scanner + Gemini AI Ship Gate</span>
+          <div class="hero-copy">
+            <div class="hero-eyebrow">
+              <span class="ai-dot" aria-hidden="true"></span>
+              <span>Hybrid Static Scanner + Gemini AI Ship Gate</span>
+            </div>
+            <h1 class="hero-title">Review, secure, debug and test your code, with AI in the loop.</h1>
+            <p class="hero-subhead">
+              Deterministic static checks run first, Gemini adds deep lifecycle review, and a ship gate keeps CI/CD honest.
+            </p>
           </div>
-          <h1 class="hero-title">Review, secure, debug and test your code, with AI in the loop.</h1>
-          <p class="hero-subhead">
-            A deterministic static scanner runs first, Gemini adds deeper lifecycle reasoning, and a deterministic ship gate keeps CI/CD honest even in static-only mode.
-          </p>
-          <div class="hero-actions">
-            <button type="button" class="btn btn-primary" id="hero-demo-btn">Try the demo</button>
-            <button type="button" class="btn" id="hero-paste-btn">Paste your own code</button>
-          </div>
-          <div class="lifecycle-strip" aria-label="Software lifecycle stages">
-            <button type="button" class="lifecycle-chip" data-lifecycle-mode="review">Write</button>
-            <span class="lifecycle-arrow" aria-hidden="true">→</span>
-            <button type="button" class="lifecycle-chip" data-lifecycle-mode="security">Review</button>
-            <span class="lifecycle-arrow" aria-hidden="true">→</span>
-            <button type="button" class="lifecycle-chip" data-lifecycle-mode="tests">Test</button>
-            <span class="lifecycle-arrow" aria-hidden="true">→</span>
-            <button type="button" class="lifecycle-chip" data-lifecycle-mode="debug">Debug</button>
-            <span class="lifecycle-arrow" aria-hidden="true">→</span>
-            <button type="button" class="lifecycle-chip" data-lifecycle-mode="diff">Ship</button>
+          <div class="hero-controls">
+            <div class="hero-actions">
+              <button type="button" class="btn btn-primary" id="hero-demo-btn">Try live demo</button>
+              <button type="button" class="btn" id="hero-paste-btn">Paste code</button>
+            </div>
+            <div class="lifecycle-strip" aria-label="Software lifecycle stages">
+              <button type="button" class="lifecycle-chip" data-lifecycle-mode="review">Write</button>
+              <span class="lifecycle-arrow" aria-hidden="true">→</span>
+              <button type="button" class="lifecycle-chip" data-lifecycle-mode="security">Review</button>
+              <span class="lifecycle-arrow" aria-hidden="true">→</span>
+              <button type="button" class="lifecycle-chip" data-lifecycle-mode="tests">Test</button>
+              <span class="lifecycle-arrow" aria-hidden="true">→</span>
+              <button type="button" class="lifecycle-chip" data-lifecycle-mode="debug">Debug</button>
+              <span class="lifecycle-arrow" aria-hidden="true">→</span>
+              <button type="button" class="lifecycle-chip" data-lifecycle-mode="diff">Ship</button>
+            </div>
           </div>
         </div>
       </section>
@@ -138,22 +141,29 @@
             </div>
           </div>
 
-          <div class="editor-shell" id="editor-dropzone" data-dragover="false">
-            <div class="drop-overlay" id="drop-overlay" hidden>Drop source or diff file to load</div>
-            <pre class="editor-gutter" id="editor-gutter" aria-hidden="true">1</pre>
-            <label for="code-input" class="sr-only">Source code or unified git diff</label>
-            <textarea
-              id="code-input"
-              class="code-input"
-              spellcheck="false"
-              placeholder="Paste source code, a snippet, or drop a file here…"
-            ></textarea>
-          </div>
-
-          <div class="editor-footer">
-            <span class="char-counter" id="char-counter" aria-live="polite" data-state="ok">
-              0 / 20,000 chars · 1 line
-            </span>
+          <div class="editor-frame" id="editor-dropzone" data-dragover="false">
+            <div class="editor-frame-bar">
+              <div class="editor-dots" aria-hidden="true">
+                <span class="editor-dot"></span>
+                <span class="editor-dot"></span>
+                <span class="editor-dot"></span>
+              </div>
+              <span class="editor-frame-label" id="editor-frame-label">Source Buffer · Auto-detect</span>
+              <span class="char-counter" id="char-counter" aria-live="polite" data-state="ok">
+                0 / 20,000 chars · 1 line
+              </span>
+            </div>
+            <div class="editor-shell">
+              <div class="drop-overlay" id="drop-overlay" hidden>Drop source or diff file to load</div>
+              <pre class="editor-gutter" id="editor-gutter" aria-hidden="true">1</pre>
+              <label for="code-input" class="sr-only">Source code or unified git diff</label>
+              <textarea
+                id="code-input"
+                class="code-input"
+                spellcheck="false"
+                placeholder="Paste source code, a snippet, or drop a file here…"
+              ></textarea>
+            </div>
           </div>
 
           <div class="error-log-wrap" id="error-log-wrap" hidden>
@@ -185,20 +195,38 @@
         <section class="results-pane" id="results-pane" aria-live="polite" tabindex="-1">
           <div class="card empty-state" id="empty-state">
             <div class="empty-icon-wrap">
-              <svg width="44" height="44" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.4" role="img" aria-label="Code verification shield illustration">
+              <svg width="36" height="36" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.4" role="img" aria-label="Code verification shield illustration">
                 <rect x="8" y="10" width="48" height="44" rx="8" />
                 <path d="M18 22h16M18 30h28M18 38h12" />
                 <circle cx="44" cy="40" r="10" fill="var(--surface)" />
                 <path d="M40 40l3 3 5-6" />
               </svg>
             </div>
-            <h2>Ready to inspect your code</h2>
-            <ul class="tips-list">
-              <li>1. Pick a lifecycle mode (Review, Security, Debug, Diff/PR, or Tests).</li>
-              <li>2. Paste code, load a sample, or drag-and-drop a file up to 20,000 chars.</li>
-              <li>3. Press Analyze for hybrid scanner + Gemini findings and a deterministic ship verdict.</li>
-            </ul>
-            <button type="button" class="btn btn-primary" id="empty-demo-btn">Try the demo</button>
+            <div class="empty-header">
+              <h2>Ready to inspect your code</h2>
+              <p class="mode-description">
+                Paste a snippet on the left, drop a file, or launch a 1-click sample below.
+              </p>
+            </div>
+            <div class="quick-demos-grid" aria-label="One-click demo presets">
+              <button type="button" class="quick-demo-card" data-quick-demo="security">
+                <span class="quick-demo-title">Security Audit</span>
+                <span class="quick-demo-meta">Flask SQLi, secret &amp; eval</span>
+              </button>
+              <button type="button" class="quick-demo-card" data-quick-demo="review">
+                <span class="quick-demo-title">Code Review</span>
+                <span class="quick-demo-meta">Buggy JS cart calculator</span>
+              </button>
+              <button type="button" class="quick-demo-card" data-quick-demo="debug">
+                <span class="quick-demo-title">Debug &amp; Fix</span>
+                <span class="quick-demo-meta">Webhook KeyError trace</span>
+              </button>
+              <button type="button" class="quick-demo-card" data-quick-demo="diff">
+                <span class="quick-demo-title">PR / Diff Review</span>
+                <span class="quick-demo-meta">Risky auth git diff</span>
+              </button>
+            </div>
+            <button type="button" class="btn btn-primary" id="empty-demo-btn">Run Security Demo</button>
           </div>
 
           <div class="card" id="loading-state" hidden>

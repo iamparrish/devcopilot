@@ -186,14 +186,14 @@ function createScoreRing(score, isStaticOnly = false) {
   arc.setAttribute("cx", "64");
   arc.setAttribute("cy", "64");
   arc.setAttribute("r", "54");
-  arc.style.setProperty("--score-pct", isStaticOnly ? "0" : String(score));
+  arc.style.setProperty("--score-pct", String(score));
 
   svg.append(track, arc);
 
   const center = el("div", "score-ring-center");
   center.append(
-    el("span", "score-ring-num", isStaticOnly ? "—" : score),
-    el("span", "score-ring-band", isStaticOnly ? "Static only" : band)
+    el("span", "score-ring-num", score),
+    el("span", "score-ring-band", isStaticOnly ? "Static scan" : band)
   );
   wrap.append(svg, center);
   return wrap;
@@ -293,6 +293,20 @@ function createHeaderCard(result, isStaticOnly, onCopy) {
   headerRow.append(titleHeading, reqWrap);
   headerCard.append(headerRow, badgeRow);
   return headerCard;
+}
+
+function createJumpNav(sections) {
+  const nav = el("div", "report-jump-bar");
+  nav.setAttribute("aria-label", "Jump to report section");
+  for (const item of sections) {
+    const btn = el("button", "filter-chip", item.label);
+    btn.type = "button";
+    btn.addEventListener("click", () => {
+      item.node.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    nav.appendChild(btn);
+  }
+  return nav;
 }
 
 function createScoreCard(result, isStaticOnly) {
@@ -644,21 +658,37 @@ export function renderResults(container, result, sourceCode, handlers) {
       )
     );
   }
-  container.appendChild(createHeaderCard(result, isStaticOnly, handlers.onCopy));
+  const headerCard = createHeaderCard(result, isStaticOnly, handlers.onCopy);
+  container.appendChild(headerCard);
   container.appendChild(createScoreCard(result, isStaticOnly));
   container.appendChild(createStatsGrid(result));
 
   const viewer = createCodeViewerSection(result, sourceCode);
-  container.appendChild(createIssuesSection(result, counts, handlers, viewer.jumpToLine));
+  const issuesSec = createIssuesSection(result, counts, handlers, viewer.jumpToLine);
+  container.appendChild(issuesSec);
   container.appendChild(viewer.section);
+
+  const jumpSections = [
+    { label: `Issues (${counts.total})`, node: issuesSec },
+    { label: "Source Viewer", node: viewer.section },
+  ];
 
   if (result.root_cause) {
     const card = el("article", "card");
     card.append(el("h3", null, "Root Cause Analysis"), el("p", null, result.root_cause));
     container.appendChild(card);
+    jumpSections.push({ label: "Root Cause", node: card });
   }
-  if (result.pr) container.appendChild(createPrCard(result.pr));
-  if (result.unit_tests) container.appendChild(createUnitTestsCard(result, handlers));
+  if (result.pr) {
+    const prCard = createPrCard(result.pr);
+    container.appendChild(prCard);
+    jumpSections.push({ label: "PR Review", node: prCard });
+  }
+  if (result.unit_tests) {
+    const testsCard = createUnitTestsCard(result, handlers);
+    container.appendChild(testsCard);
+    jumpSections.push({ label: "Unit Tests", node: testsCard });
+  }
   if (result.untested_scenarios && result.untested_scenarios.length > 0) {
     const scCard = el("article", "card");
     scCard.appendChild(el("h3", null, "Untested Scenarios Checklist"));
@@ -667,7 +697,14 @@ export function renderResults(container, result, sourceCode, handlers) {
     scCard.appendChild(ul);
     container.appendChild(scCard);
   }
-  if (result.improved_code) container.appendChild(createImprovedCodeCard(result, sourceCode, handlers));
+  if (result.improved_code) {
+    const impCard = createImprovedCodeCard(result, sourceCode, handlers);
+    container.appendChild(impCard);
+    jumpSections.push({ label: "Improved Code", node: impCard });
+  }
 
-  container.appendChild(createExportBar(result, handlers));
+  const exportBar = createExportBar(result, handlers);
+  container.appendChild(exportBar);
+  jumpSections.push({ label: "Export", node: exportBar });
+  headerCard.appendChild(createJumpNav(jumpSections));
 }

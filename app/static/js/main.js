@@ -50,6 +50,7 @@ function collectDomRefs() {
     dropzone: document.getElementById("editor-dropzone"),
     dropOverlay: document.getElementById("drop-overlay"),
     gutter: document.getElementById("editor-gutter"),
+    editorFrameLabel: document.getElementById("editor-frame-label"),
     codeInput: document.getElementById("code-input"),
     charCounter: document.getElementById("char-counter"),
     errorLogWrap: document.getElementById("error-log-wrap"),
@@ -70,6 +71,7 @@ function collectDomRefs() {
     resultsOutput: document.getElementById("results-output"),
     heroDemoBtn: document.getElementById("hero-demo-btn"),
     emptyDemoBtn: document.getElementById("empty-demo-btn"),
+    quickDemoBtns: Array.from(document.querySelectorAll("[data-quick-demo]")),
     heroPasteBtn: document.getElementById("hero-paste-btn"),
     copyCiBtn: document.getElementById("copy-ci-btn"),
     ciCliSnippet: document.getElementById("ci-cli-snippet"),
@@ -138,6 +140,13 @@ function downloadFileWithToast(toastRegion, filename, content, mime) {
   showToast(toastRegion, `Downloaded ${filename}`);
 }
 
+function syncEditorFrameLabel(refs) {
+  if (!refs.editorFrameLabel) return;
+  const opt = refs.languageSelect.selectedOptions && refs.languageSelect.selectedOptions[0];
+  const langName = opt ? opt.textContent : "Auto-detect";
+  refs.editorFrameLabel.textContent = `Source Buffer · ${langName}`;
+}
+
 function syncGutterAndCounter(refs, state) {
   const text = refs.codeInput.value;
   const lineCount = text ? text.split(/\r?\n/).length : 1;
@@ -146,6 +155,7 @@ function syncGutterAndCounter(refs, state) {
   if (len > state.maxCodeChars) refs.charCounter.dataset.state = "limit";
   else if (len >= state.maxCodeChars * 0.85) refs.charCounter.dataset.state = "warn";
   else refs.charCounter.dataset.state = "ok";
+  syncEditorFrameLabel(refs);
 
   window.clearTimeout(state.gutterTimer);
   state.gutterTimer = window.setTimeout(() => {
@@ -283,6 +293,7 @@ function bindEditorAndUpload(refs, state, setViewState) {
     refs.gutter.scrollTop = refs.codeInput.scrollTop;
   });
   refs.codeInput.addEventListener("input", () => syncGutterAndCounter(refs, state));
+  refs.languageSelect.addEventListener("change", () => syncEditorFrameLabel(refs));
 
   refs.uploadFileBtn.addEventListener("click", () => refs.fileUploadInput.click());
   refs.fileUploadInput.addEventListener("change", () => {
@@ -696,23 +707,26 @@ function init() {
     if (state.inFlightController) state.inFlightController.abort();
   });
 
-  const runDemo = async () => {
-    if (!state.samplesByMode.security) state.samplesByMode = await loadSamples();
-    applyModeSelection(refs, state, "security");
-    const sample = (state.samplesByMode.security || [])[0];
+  const runDemoForMode = async (demoMode = "security") => {
+    if (!state.samplesByMode[demoMode]) state.samplesByMode = await loadSamples();
+    applyModeSelection(refs, state, demoMode);
+    const sample = (state.samplesByMode[demoMode] || [])[0];
     if (!sample) {
       showToast(refs.toastRegion, "Sample failed to load");
       return;
     }
     refs.codeInput.value = sample.code;
     refs.languageSelect.value = sample.language;
-    refs.errorLogInput.value = "";
+    refs.errorLogInput.value = sample.errorLog || "";
     syncGutterAndCounter(refs, state);
     runAnalysis();
   };
 
-  refs.heroDemoBtn.addEventListener("click", runDemo);
-  refs.emptyDemoBtn.addEventListener("click", runDemo);
+  refs.heroDemoBtn.addEventListener("click", () => runDemoForMode("security"));
+  refs.emptyDemoBtn.addEventListener("click", () => runDemoForMode("security"));
+  refs.quickDemoBtns.forEach((btn) => {
+    btn.addEventListener("click", () => runDemoForMode(btn.dataset.quickDemo || "security"));
+  });
   refs.heroPasteBtn.addEventListener("click", () => refs.codeInput.focus());
   refs.copyCiBtn.addEventListener("click", () =>
     copyTextWithToast(refs.toastRegion, refs.ciCliSnippet.textContent || "", "CI command")
